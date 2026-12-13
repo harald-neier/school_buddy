@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart'
     show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'package:image_picker/image_picker.dart';
@@ -128,7 +128,7 @@ class _NotebookScreenState extends State<NotebookScreen> {
                                       await widget.store.deleteNotebook(n.id);
                                       if (mounted) refresh();
                                     } catch (e) {
-                                      if (mounted) error(context, e);
+                                      if (mounted) error(this.context, e);
                                     }
                                   }
                                 },
@@ -223,8 +223,9 @@ class _NotebookDialogState extends State<NotebookDialog> {
       ),
       FilledButton(
         onPressed: () {
-          if (controller.text.trim().isNotEmpty)
+          if (controller.text.trim().isNotEmpty) {
             Navigator.pop(context, (controller.text.trim(), color));
+          }
         },
         child: const Text('Speichern'),
       ),
@@ -276,8 +277,9 @@ class _EntryScreenState extends State<EntryScreen> {
       builder: (c, s) {
         if (s.hasError) return Center(child: Text('${s.error}'));
         if (!s.hasData) return const Center(child: CircularProgressIndicator());
-        if (s.data!.isEmpty)
+        if (s.data!.isEmpty) {
           return const Center(child: Text('Noch keine Mitschriften.'));
+        }
         return ListView(
           padding: const EdgeInsets.only(bottom: 90),
           children: [
@@ -309,7 +311,7 @@ class _EntryScreenState extends State<EntryScreen> {
                         await widget.store.deleteEntry(e.id);
                         if (mounted) refresh();
                       } catch (e) {
-                        if (mounted) error(context, e);
+                        if (mounted) error(this.context, e);
                       }
                     }
                   },
@@ -373,8 +375,9 @@ class _EntryDialogState extends State<EntryDialog> {
       ),
       FilledButton(
         onPressed: () {
-          if (controller.text.trim().isNotEmpty)
+          if (controller.text.trim().isNotEmpty) {
             Navigator.pop(context, (controller.text.trim(), day));
+          }
         },
         child: const Text('Speichern'),
       ),
@@ -416,8 +419,9 @@ class _PageScreenState extends State<PageScreen> {
       }
       for (final f in files) {
         final bytes = await f.readAsBytes();
-        if (bytes.length > 20 * 1024 * 1024)
+        if (bytes.length > 20 * 1024 * 1024) {
           throw Exception('Datei zu groß (max. 20 MB)');
+        }
         await widget.store.addPage(widget.entry.id, bytes);
       }
     } catch (e) {
@@ -461,59 +465,63 @@ class _PageScreenState extends State<PageScreen> {
       future: data,
       builder: (c, s) {
         if (s.hasError) return Center(child: Text('${s.error}'));
-        if (!s.hasData || busy)
+        if (!s.hasData || busy) {
           return const Center(child: CircularProgressIndicator());
+        }
         final pages = s.data!;
-        if (pages.isEmpty)
+        if (pages.isEmpty) {
           return const Center(
             child: Text('Fotografiere oder importiere deine erste Seite.'),
           );
+        }
         return ReorderableListView.builder(
           itemCount: pages.length,
-          onReorder: (a, b) async {
-            if (b > a) b--;
+          onReorderItem: (a, b) async {
             final reordered = [...pages];
             reordered.insert(b, reordered.removeAt(a));
             try {
               await widget.store.reorder(reordered);
               if (mounted) refresh();
             } catch (e) {
-              if (mounted) error(context, e);
+              if (mounted) error(this.context, e);
             }
           },
           itemBuilder: (c, i) {
             final p = pages[i];
-            return ListTile(
+            return Padding(
               key: ValueKey(p.id),
-              leading: Image.memory(
-                p.bytes,
-                width: 56,
-                height: 72,
-                fit: BoxFit.cover,
-                cacheWidth: 160,
-              ),
-              title: Text('Seite ${i + 1}'),
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(
-                  builder: (_) => Reader(pages: pages, start: i),
+              padding: const EdgeInsets.only(bottom: 8),
+              child: ListTile(
+                leading: Image.memory(
+                  p.bytes,
+                  width: 56,
+                  height: 72,
+                  fit: BoxFit.cover,
+                  cacheWidth: 160,
                 ),
-              ),
-              trailing: Padding(
-                padding: const EdgeInsets.only(right: 28),
-                child: IconButton(
-                  icon: const Icon(Icons.delete_outline),
-                  onPressed: () async {
-                    if (await confirm(context, 'Diese Seite löschen?') &&
-                        context.mounted) {
-                      try {
-                        await widget.store.deletePage(p.id);
-                        if (mounted) refresh();
-                      } catch (e) {
-                        if (mounted) error(context, e);
+                title: Text('Seite ${i + 1}'),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => Reader(pages: pages, start: i),
+                  ),
+                ),
+                trailing: Padding(
+                  padding: const EdgeInsets.only(right: 28),
+                  child: IconButton(
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: () async {
+                      if (await confirm(context, 'Diese Seite löschen?') &&
+                          context.mounted) {
+                        try {
+                          await widget.store.deletePage(p.id);
+                          if (mounted) refresh();
+                        } catch (e) {
+                          if (mounted) error(this.context, e);
+                        }
                       }
-                    }
-                  },
+                    },
+                  ),
                 ),
               ),
             );
