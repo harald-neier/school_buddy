@@ -46,3 +46,30 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Kuechenzauber release artifacts
+*.apk
+*.aab
+*.ipa
+*.zip
+
+# Build artifacts in subprojects
+**/build/
+**/.gradle/
+**/.dart_tool/
+
+# Local Android configuration
+**/local.properties
+
+# Signing keys and credentials
+*.jks
+*.keystore
+*.p12
+**/key.properties
+.env
+.env.*
+!.env.example
+
+# Windows
+Thumbs.db
+Desktop.ini

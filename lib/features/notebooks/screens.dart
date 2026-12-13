@@ -1,0 +1,584 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart'
+    show kIsWeb, defaultTargetPlatform, TargetPlatform;
+import 'package:image_picker/image_picker.dart';
+
+import '../../core/store.dart';
+
+const colors = [
+  0xff315c9b,
+  0xffa44242,
+  0xff37805b,
+  0xff8055a5,
+  0xffbd762d,
+  0xff287e86,
+];
+Future<bool> confirm(BuildContext context, String text) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Löschen?'),
+        content: Text(text),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Abbrechen'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Löschen'),
+          ),
+        ],
+      ),
+    ) ??
+    false;
+void error(BuildContext context, Object e) =>
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('Fehler: $e')));
+
+class NotebookScreen extends StatefulWidget {
+  const NotebookScreen({super.key, required this.store});
+  final SchoolStore store;
+  @override
+  State<NotebookScreen> createState() => _NotebookScreenState();
+}
+
+class _NotebookScreenState extends State<NotebookScreen> {
+  late Future<List<Notebook>> data = widget.store.notebooks();
+  void refresh() => setState(() => data = widget.store.notebooks());
+  Future<void> edit([Notebook? n]) async {
+    final result = await showDialog<(String, int)>(
+      context: context,
+      builder: (c) => NotebookDialog(notebook: n),
+    );
+    if (result == null || !mounted) return;
+    try {
+      await widget.store.saveNotebook(n?.id, result.$1, result.$2);
+      if (mounted) refresh();
+    } catch (e) {
+      if (mounted) error(context, e);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('School Buddy')),
+    floatingActionButton: FloatingActionButton.extended(
+      onPressed: () => edit(),
+      icon: const Icon(Icons.add),
+      label: const Text('Neues Heft'),
+    ),
+    body: FutureBuilder<List<Notebook>>(
+      future: data,
+      builder: (c, s) {
+        if (s.hasError) return Center(child: Text('${s.error}'));
+        if (!s.hasData) return const Center(child: CircularProgressIndicator());
+        final items = s.data!;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(20),
+              child: Text(
+                'Meine Schulhefte',
+                style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
+              ),
+            ),
+            if (items.isEmpty)
+              const Expanded(
+                child: Center(child: Text('Lege dein erstes Schulheft an.')),
+              )
+            else
+              Expanded(
+                child: GridView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 90),
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 210,
+                    mainAxisExtent: 180,
+                    crossAxisSpacing: 12,
+                    mainAxisSpacing: 12,
+                  ),
+                  itemCount: items.length,
+                  itemBuilder: (c, i) {
+                    final n = items[i];
+                    return Card(
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                EntryScreen(store: widget.store, notebook: n),
+                          ),
+                        ),
+                        child: Column(
+                          children: [
+                            Align(
+                              alignment: Alignment.topRight,
+                              child: PopupMenuButton<String>(
+                                onSelected: (v) async {
+                                  if (v == 'edit') {
+                                    await edit(n);
+                                  } else if (await confirm(
+                                        context,
+                                        'Das gesamte Heft mit allen Seiten löschen?',
+                                      ) &&
+                                      context.mounted) {
+                                    try {
+                                      await widget.store.deleteNotebook(n.id);
+                                      if (mounted) refresh();
+                                    } catch (e) {
+                                      if (mounted) error(context, e);
+                                    }
+                                  }
+                                },
+                                itemBuilder: (_) => const [
+                                  PopupMenuItem(
+                                    value: 'edit',
+                                    child: Text('Bearbeiten'),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'delete',
+                                    child: Text('Löschen'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Icon(
+                              Icons.menu_book_rounded,
+                              size: 64,
+                              color: Color(n.color),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.all(8),
+                              child: Text(
+                                n.name,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+          ],
+        );
+      },
+    ),
+  );
+}
+
+class NotebookDialog extends StatefulWidget {
+  const NotebookDialog({super.key, this.notebook});
+  final Notebook? notebook;
+  @override
+  State<NotebookDialog> createState() => _NotebookDialogState();
+}
+
+class _NotebookDialogState extends State<NotebookDialog> {
+  late final controller = TextEditingController(text: widget.notebook?.name);
+  late int color = widget.notebook?.color ?? colors.first;
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Schulheft'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Fach / Heftname'),
+        ),
+        const SizedBox(height: 16),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final v in colors)
+              ChoiceChip(
+                label: Icon(Icons.book, color: Color(v)),
+                selected: color == v,
+                onSelected: (_) => setState(() => color = v),
+              ),
+          ],
+        ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Abbrechen'),
+      ),
+      FilledButton(
+        onPressed: () {
+          if (controller.text.trim().isNotEmpty)
+            Navigator.pop(context, (controller.text.trim(), color));
+        },
+        child: const Text('Speichern'),
+      ),
+    ],
+  );
+}
+
+class EntryScreen extends StatefulWidget {
+  const EntryScreen({super.key, required this.store, required this.notebook});
+  final SchoolStore store;
+  final Notebook notebook;
+  @override
+  State<EntryScreen> createState() => _EntryScreenState();
+}
+
+class _EntryScreenState extends State<EntryScreen> {
+  late Future<List<NoteEntry>> data = widget.store.entries(widget.notebook.id);
+  void refresh() =>
+      setState(() => data = widget.store.entries(widget.notebook.id));
+  Future<void> edit([NoteEntry? e]) async {
+    final result = await showDialog<(String, String)>(
+      context: context,
+      builder: (_) => EntryDialog(entry: e),
+    );
+    if (result == null || !mounted) return;
+    try {
+      await widget.store.saveEntry(
+        widget.notebook.id,
+        e?.id,
+        result.$1,
+        result.$2,
+      );
+      if (mounted) refresh();
+    } catch (e) {
+      if (mounted) error(context, e);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(widget.notebook.name)),
+    floatingActionButton: FloatingActionButton.extended(
+      onPressed: () => edit(),
+      icon: const Icon(Icons.add),
+      label: const Text('Mitschrift'),
+    ),
+    body: FutureBuilder<List<NoteEntry>>(
+      future: data,
+      builder: (c, s) {
+        if (s.hasError) return Center(child: Text('${s.error}'));
+        if (!s.hasData) return const Center(child: CircularProgressIndicator());
+        if (s.data!.isEmpty)
+          return const Center(child: Text('Noch keine Mitschriften.'));
+        return ListView(
+          padding: const EdgeInsets.only(bottom: 90),
+          children: [
+            for (final e in s.data!)
+              ListTile(
+                leading: const Icon(Icons.description_outlined),
+                title: Text(e.title),
+                subtitle: Text(e.date),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => PageScreen(store: widget.store, entry: e),
+                  ),
+                ),
+                trailing: PopupMenuButton<String>(
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'edit', child: Text('Bearbeiten')),
+                    PopupMenuItem(value: 'delete', child: Text('Löschen')),
+                  ],
+                  onSelected: (v) async {
+                    if (v == 'edit') {
+                      await edit(e);
+                    } else if (await confirm(
+                          context,
+                          'Mitschrift und alle Seiten löschen?',
+                        ) &&
+                        context.mounted) {
+                      try {
+                        await widget.store.deleteEntry(e.id);
+                        if (mounted) refresh();
+                      } catch (e) {
+                        if (mounted) error(context, e);
+                      }
+                    }
+                  },
+                ),
+              ),
+          ],
+        );
+      },
+    ),
+  );
+}
+
+class EntryDialog extends StatefulWidget {
+  const EntryDialog({super.key, this.entry});
+  final NoteEntry? entry;
+  @override
+  State<EntryDialog> createState() => _EntryDialogState();
+}
+
+class _EntryDialogState extends State<EntryDialog> {
+  late final controller = TextEditingController(text: widget.entry?.title);
+  late DateTime date =
+      DateTime.tryParse(widget.entry?.date ?? '') ?? DateTime.now();
+  String get day => date.toIso8601String().substring(0, 10);
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Mitschrift'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Thema'),
+        ),
+        TextButton.icon(
+          onPressed: () async {
+            final d = await showDatePicker(
+              context: context,
+              initialDate: date,
+              firstDate: DateTime(2000),
+              lastDate: DateTime(2100),
+            );
+            if (d != null && mounted) setState(() => date = d);
+          },
+          icon: const Icon(Icons.calendar_today),
+          label: Text(day),
+        ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Abbrechen'),
+      ),
+      FilledButton(
+        onPressed: () {
+          if (controller.text.trim().isNotEmpty)
+            Navigator.pop(context, (controller.text.trim(), day));
+        },
+        child: const Text('Speichern'),
+      ),
+    ],
+  );
+}
+
+class PageScreen extends StatefulWidget {
+  const PageScreen({super.key, required this.store, required this.entry});
+  final SchoolStore store;
+  final NoteEntry entry;
+  @override
+  State<PageScreen> createState() => _PageScreenState();
+}
+
+class _PageScreenState extends State<PageScreen> {
+  late Future<List<NotePage>> data = widget.store.pages(widget.entry.id);
+  bool busy = false;
+  void refresh() => setState(() => data = widget.store.pages(widget.entry.id));
+  Future<void> add(bool camera) async {
+    setState(() => busy = true);
+    try {
+      final picker = ImagePicker();
+      final List<XFile> files;
+      if (camera) {
+        final photo = await picker.pickImage(
+          source: ImageSource.camera,
+          maxWidth: 2500,
+          maxHeight: 2500,
+          imageQuality: 85,
+        );
+        files = photo == null ? [] : [photo];
+      } else {
+        files = await picker.pickMultiImage(
+          maxWidth: 2500,
+          maxHeight: 2500,
+          imageQuality: 85,
+        );
+      }
+      for (final f in files) {
+        final bytes = await f.readAsBytes();
+        if (bytes.length > 20 * 1024 * 1024)
+          throw Exception('Datei zu groß (max. 20 MB)');
+        await widget.store.addPage(widget.entry.id, bytes);
+      }
+    } catch (e) {
+      if (mounted) error(context, e);
+    } finally {
+      if (mounted) {
+        setState(() => busy = false);
+        refresh();
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(widget.entry.title)),
+    bottomNavigationBar: SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 12,
+          children: [
+            if (!kIsWeb &&
+                (defaultTargetPlatform == TargetPlatform.android ||
+                    defaultTargetPlatform == TargetPlatform.iOS))
+              FilledButton.icon(
+                onPressed: busy ? null : () => add(true),
+                icon: const Icon(Icons.camera_alt),
+                label: const Text('Foto'),
+              ),
+            OutlinedButton.icon(
+              onPressed: busy ? null : () => add(false),
+              icon: const Icon(Icons.photo_library),
+              label: const Text('Bilder importieren'),
+            ),
+          ],
+        ),
+      ),
+    ),
+    body: FutureBuilder<List<NotePage>>(
+      future: data,
+      builder: (c, s) {
+        if (s.hasError) return Center(child: Text('${s.error}'));
+        if (!s.hasData || busy)
+          return const Center(child: CircularProgressIndicator());
+        final pages = s.data!;
+        if (pages.isEmpty)
+          return const Center(
+            child: Text('Fotografiere oder importiere deine erste Seite.'),
+          );
+        return ReorderableListView.builder(
+          itemCount: pages.length,
+          onReorder: (a, b) async {
+            if (b > a) b--;
+            final reordered = [...pages];
+            reordered.insert(b, reordered.removeAt(a));
+            try {
+              await widget.store.reorder(reordered);
+              if (mounted) refresh();
+            } catch (e) {
+              if (mounted) error(context, e);
+            }
+          },
+          itemBuilder: (c, i) {
+            final p = pages[i];
+            return ListTile(
+              key: ValueKey(p.id),
+              leading: Image.memory(
+                p.bytes,
+                width: 56,
+                height: 72,
+                fit: BoxFit.cover,
+                cacheWidth: 160,
+              ),
+              title: Text('Seite ${i + 1}'),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => Reader(pages: pages, start: i),
+                ),
+              ),
+              trailing: Padding(
+                padding: const EdgeInsets.only(right: 28),
+                child: IconButton(
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: () async {
+                    if (await confirm(context, 'Diese Seite löschen?') &&
+                        context.mounted) {
+                      try {
+                        await widget.store.deletePage(p.id);
+                        if (mounted) refresh();
+                      } catch (e) {
+                        if (mounted) error(context, e);
+                      }
+                    }
+                  },
+                ),
+              ),
+            );
+          },
+        );
+      },
+    ),
+  );
+}
+
+class Reader extends StatefulWidget {
+  const Reader({super.key, required this.pages, required this.start});
+  final List<NotePage> pages;
+  final int start;
+  @override
+  State<Reader> createState() => _ReaderState();
+}
+
+class _ReaderState extends State<Reader> {
+  late int index = widget.start;
+  late final controller = PageController(initialPage: index);
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text('Seite ${index + 1} / ${widget.pages.length}')),
+    body: PageView.builder(
+      controller: controller,
+      itemCount: widget.pages.length,
+      onPageChanged: (i) => setState(() => index = i),
+      itemBuilder: (_, i) => InteractiveViewer(
+        maxScale: 5,
+        child: Center(
+          child: Image.memory(widget.pages[i].bytes, fit: BoxFit.contain),
+        ),
+      ),
+    ),
+    bottomNavigationBar: SafeArea(
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          IconButton(
+            onPressed: index == 0
+                ? null
+                : () => controller.previousPage(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOut,
+                  ),
+            icon: const Icon(Icons.chevron_left),
+          ),
+          IconButton(
+            onPressed: index == widget.pages.length - 1
+                ? null
+                : () => controller.nextPage(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOut,
+                  ),
+            icon: const Icon(Icons.chevron_right),
+          ),
+        ],
+      ),
+    ),
+  );
+}

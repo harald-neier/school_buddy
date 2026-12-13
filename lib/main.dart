@@ -1,122 +1,115 @@
+import 'recipe_graph.dart';
+import 'recipe_transfer.dart';
+import 'cook.dart';
+import 'ingredient_parser.dart';
+import 'dart:convert';
+import 'dart:math';
+import 'voice.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:family_sync_client/family_sync_client.dart';
 
-void main() {
-  runApp(const MyApp());
-}
-
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
-
-  // This widget is the root of your application.
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Flutter Demo',
-      theme: ThemeData(
-        // This is the theme of your application.
-        //
-        // TRY THIS: Try running your application with "flutter run". You'll see
-        // the application has a purple toolbar. Then, without quitting the app,
-        // try changing the seedColor in the colorScheme below to Colors.green
-        // and then invoke "hot reload" (save your changes or press the "hot
-        // reload" button in a Flutter-supported IDE, or press "r" if you used
-        // the command line to start the app).
-        //
-        // Notice that the counter didn't reset back to zero; the application
-        // state is not lost during the reload. To reset the state, use hot
-        // restart instead.
-        //
-        // This works for code too, not just values: Most code changes can be
-        // tested with just a hot reload.
-        colorScheme: .fromSeed(seedColor: Colors.deepPurple),
-      ),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
-    );
+void main() { WidgetsFlutterBinding.ensureInitialized(); runApp(MaterialApp(debugShowCheckedModeBanner:false,title:'Küchenzauber', theme:ThemeData(colorScheme:ColorScheme.fromSeed(seedColor:const Color(0xff597b60)), scaffoldBackgroundColor:const Color(0xfffffaf1), useMaterial3:true), home:const Home())); }
+typedef Data = Map<String,dynamic>;
+Data map(dynamic v)=>Map<String,dynamic>.from(v as Map);
+String newId()=>List.generate(16, (_) => Random.secure().nextInt(256).toRadixString(16).padLeft(2,'0')).join();
+class Home extends StatefulWidget { const Home({super.key}); @override State<Home> createState()=>_HomeState(); }
+class _HomeState extends State<Home> {
+ final client=FamilySyncClient(appId:'kuechenzauber');
+ final storage=const FlutterSecureStorage();
+ AutoSyncController? sync; OfflineScope? scope;
+ Data local={}; Data records={}; List pending=[]; List conflicts=[];
+ Set<String> favorites={}; bool onlyFavorites=false; String? tagFilter; bool busy=true; String search=''; String? error;
+ @override void initState(){super.initState(); init();}
+ Future<void> init() async {try {local=map(jsonDecode(await storage.read(key:'recipes.local')??'{}')); favorites=Set<String>.from(jsonDecode(await storage.read(key:'recipes.favorites')??'[]')); await client.initialize(); await connect();} catch(e){error='$e';} finally {if(mounted)setState(()=>busy=false);}}
+ Future<void> connect() async {if(!client.isPaired){scope=null;records={};pending=[];conflicts=[];return;} scope=OfflineScope(client,'shared'); sync=AutoSyncController(scope!); await refresh(); await migrateLocal(); sync!.addListener(changed); sync!.start();}
+ Future<void> migrateLocal() async {
+  final target=scope; if(target==null)return;
+  for(final entry in local.entries.toList()) {
+   final snap=await target.snapshot();
+   final existing=map(snap['records'])['recipes/${entry.key}'];
+   final queued=[...snap['pending'],...snap['conflicts']].where((r)=>r['collection']=='recipes'&&r['recordId']==entry.key).toList();
+   if(queued.isNotEmpty || existing!=null) {
+    final r=queued.isNotEmpty?queued.last:existing;
+    if(r['deleted']==true || jsonEncode(r['payload'])!=jsonEncode(entry.value)) {error='Lokales Rezept konnte nicht übernommen werden: ${entry.value['name']}';continue;}
+   } else {await target.enqueue('recipes',entry.key,map(entry.value));}
+   final next=Map<String,dynamic>.of(local)..remove(entry.key);
+   await storage.write(key:'recipes.local',value:jsonEncode(next));local=next;
   }
+  await refresh();
+ }
+ Future<void> toggleFavorite(String id) async {final next=Set<String>.of(favorites);if(!next.add(id))next.remove(id);await storage.write(key:'recipes.favorites',value:jsonEncode(next.toList()));if(mounted)setState(()=>favorites=next);}
+ void changed(){if(mounted){setState((){}); if(sync?.syncing==false) refresh();}}
+ Future<void> refresh() async {final s=scope; if(s==null)return; try {final snap=await s.snapshot(); if(!mounted||scope!=s)return; setState((){records=map(snap['records']);pending=List.from(snap['pending']);conflicts=List.from(snap['conflicts']);});}catch(e){if(mounted)setState(()=>error='$e');}}
+ Future<void> settings() async {setState(()=>busy=true); final old=sync; old?.removeListener(changed); await old?.stop(); old?.dispose(); sync=null; if(!mounted)return; await Navigator.push(context,MaterialPageRoute(builder:(_)=>FamilySyncSettingsPage(client:client))); try{await connect();}catch(e){error='$e';} if(mounted)setState(()=>busy=false);}
+ Data get visible {if(scope==null)return Map.of(local); final result=<String,dynamic>{...local}; for(final r in [...records.values,...pending,...conflicts]) {if(r['collection']!='recipes')continue; final id=r['recordId'] as String; if(r['deleted']==true){result.remove(id);}else{result[id]=r['payload'];}} return result;}
+ bool locked(String id)=>[...pending,...conflicts].any((r)=>r['collection']=='recipes'&&r['recordId']==id);
+ Future<void> save(String id,Data data,{bool deleted=false}) async {setState(()=>busy=true);try{if(sync!=null){await sync!.enqueue('recipes',id,data,deleted:deleted);await refresh();}else{final next=Map<String,dynamic>.of(local);if(deleted){next.remove(id);}else{next[id]=data;}await storage.write(key:'recipes.local',value:jsonEncode(next));local=next;}}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}finally{if(mounted)setState(()=>busy=false);}}
+ void notice(String message){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(message)));}
+ Future<void> exportRecipes() async {
+  final snapshot=visible;
+  if(snapshot.isEmpty){notice('Keine Rezepte vorhanden.');return;}
+  try{final ids=await Navigator.push<Set<String>>(context,MaterialPageRoute(builder:(_)=>RecipeSelection(recipes:snapshot)));if(ids==null||!mounted)return;await shareRecipes({for(final id in ids) id:snapshot[id]});}catch(e){notice('Export fehlgeschlagen: $e');}
+ }
+ Future<void> importRecipes() async {
+  try{
+   final incoming=await pickRecipes();if(incoming==null||!mounted)return;
+   final existing=visible;
+   final knownNames=existing.values.map((r)=>('${r['name']}').trim().toLowerCase()).toSet();
+   final accepted=<String,Data>{};int skipped=0;
+   for(final e in incoming.entries){final name=(e.value['name'] as String).trim().toLowerCase();if(existing.containsKey(e.key)||locked(e.key)||records.containsKey('recipes/${e.key}')||knownNames.contains(name)){skipped++;continue;}accepted[e.key]=e.value;knownNames.add(name);}
+   final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Rezepte importieren'),content:Text('${accepted.length} neue Rezepte, $skipped Duplikate werden übersprungen. Vorhandene Rezepte bleiben unverändert.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Abbrechen')),FilledButton(onPressed:accepted.isEmpty?null:()=>Navigator.pop(c,true),child:const Text('Importieren'))]));
+   if(yes!=true||!mounted)return;
+   setState(()=>busy=true);int count=0;
+   try{if(sync!=null){for(final e in accepted.entries){if(visible.containsKey(e.key)||locked(e.key))continue;await sync!.enqueue('recipes',e.key,e.value);count++;}await refresh();}else{final next=Map<String,dynamic>.of(local)..addAll(accepted);await storage.write(key:'recipes.local',value:jsonEncode(next));local=next;count=accepted.length;}notice('$count Rezepte importiert.');}catch(e){notice('$count Rezepte übernommen. Import unterbrochen: $e');}finally{if(mounted)setState(()=>busy=false);}
+  }catch(e){notice('Import fehlgeschlagen: $e');}
+ }
+ Future<void> edit([String? id,Data? data]) async {final result=await Navigator.push<Data>(context,MaterialPageRoute(builder:(_)=>Editor(data:data,knownTags:visible.values.expand((r)=>List<String>.from(r['hashtags']??[])).toSet().toList())));if(result!=null&&mounted)await save(id??newId(),result);}
+ Future<void> remove(String id) async {final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Rezept löschen?'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Abbrechen')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Löschen'))]));if(yes==true)await save(id,{},deleted:true);}
+ Future<void> resolve(Data r,bool keep) async {try{await sync!.resolve(r['changeId'],keepLocal:keep);await refresh();}catch(e){if(mounted)setState(()=>error='$e');}}
+ @override void dispose(){sync?.removeListener(changed);sync?.dispose();super.dispose();}
+ @override Widget build(BuildContext context){final entries=visible.entries.where((e)=>(!onlyFavorites||favorites.contains(e.key))&&(tagFilter==null||(e.value['hashtags'] as List).contains(tagFilter))&&jsonEncode(e.value).toLowerCase().contains(search.toLowerCase().replaceAll('#',''))).toList()..sort((a,b)=>('${a.value['name']}').compareTo('${b.value['name']}'));return Scaffold(appBar:AppBar(title:const Text('Küchenzauber'),actions:[PopupMenuButton<String>(enabled:!busy,onSelected:(v){if(v=='import'){importRecipes();}else{exportRecipes();}},itemBuilder:(_)=>const [PopupMenuItem(value:'import',child:Text('Rezepte importieren')),PopupMenuItem(value:'export',child:Text('Rezepte exportieren'))]),IconButton(onPressed:busy?null:settings,icon:const Icon(Icons.settings),tooltip:'Family Link')]),floatingActionButton:FloatingActionButton.extended(onPressed:busy?null:()=>edit(),icon:const Icon(Icons.add),label:const Text('Neues Rezept')),body:busy?const Center(child:CircularProgressIndicator()):Column(children:[ListTile(leading:Icon(scope==null?Icons.phone_android:Icons.wifi),title:Text(scope==null?'Lokale Sammlung':sync?.syncing==true?'Synchronisiere …':sync?.lastError!=null?'Synchronisierung fehlgeschlagen':'Family Link gekoppelt'),subtitle:Text(scope==null?'Ohne Family Link nutzbar':'${pending.length} offen · ${conflicts.length} Konflikte'),trailing:scope==null?null:IconButton(onPressed:()=>sync?.syncNow(),icon:const Icon(Icons.sync))),if(sync?.lastError!=null)ListTile(title:const Text('Synchronisierungsdetails'),subtitle:Text('${sync!.lastError}')),if(error!=null)Text(error!),if(scope!=null&&local.isNotEmpty)const Text('Einige lokale Rezepte konnten noch nicht übernommen werden.'),for(final r in conflicts)ListTile(title:Text('Konflikt: ${r['payload']['name']??r['recordId']}'),subtitle:Wrap(children:[TextButton(onPressed:()=>resolve(map(r),true),child:const Text('Meine Version')),TextButton(onPressed:()=>resolve(map(r),false),child:const Text('Serverversion'))])),Padding(padding:const EdgeInsets.all(12),child:TextField(onChanged:(v)=>setState(()=>search=v),decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Rezept, Zutat oder #Hashtag',border:OutlineInputBorder()))),SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[FilterChip(label:const Text('Favoriten'),selected:onlyFavorites,onSelected:(v)=>setState(()=>onlyFavorites=v)),for(final t in visible.values.expand((r)=>List<String>.from(r['hashtags']??[])).toSet()) Padding(padding:const EdgeInsets.only(left:6),child:FilterChip(label:Text('#$t'),selected:tagFilter==t,onSelected:(v)=>setState(()=>tagFilter=v?t:null)))])),Expanded(child:entries.isEmpty?const Center(child:Text('Noch keine passenden Rezepte')):ListView.builder(itemCount:entries.length,itemBuilder:(c,i){final e=entries[i];final d=map(e.value);return Card(child:ListTile(title:Text(d['name']??''),subtitle:Text('${d['portions']} Portionen · ${d['durationMinutes']} Min.\n${(d['hashtags'] as List).map((t)=>'#$t').join(' ')}'),onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>Detail(data:d,recipeId:e.key))),leading:IconButton(icon:Icon(favorites.contains(e.key)?Icons.favorite:Icons.favorite_border),onPressed:()=>toggleFavorite(e.key)),trailing:locked(e.key)?const Icon(Icons.sync_problem):PopupMenuButton<String>(onSelected:(v)=>v=='edit'?edit(e.key,d):remove(e.key),itemBuilder:(_)=>const [PopupMenuItem(value:'edit',child:Text('Bearbeiten')),PopupMenuItem(value:'delete',child:Text('Löschen'))])));}))]));}
+}
+class Editor extends StatefulWidget {const Editor({super.key,this.data,required this.knownTags});final Data? data;final List<String> knownTags;@override State<Editor> createState()=>_EditorState();}
+class _EditorState extends State<Editor>{final speech=speechEngine; TextEditingController? listening; late final TextEditingController name,portions,duration,tags; final ingredients=<List<TextEditingController>>[];final steps=<TextEditingController>[];final timers=<TextEditingController,TextEditingController>{};final tracks=<TextEditingController,TextEditingController>{}; final trackNames=<String>[]; final ids=<TextEditingController,String>{}; final prerequisites=<String,Set<String>>{}; final estimates=<TextEditingController,TextEditingController>{}; final passive=<TextEditingController,bool>{}; final retired=<TextEditingController>[]; bool parallel=false; int editorTab=0;
+ TextEditingController ctrl(dynamic v)=>TextEditingController(text:v?.toString()??'');
+ void initStep(TextEditingController c, Map r){ids[c]=r['id'] is String?r['id'] as String:newId();estimates[c]=ctrl(r['estimatedMinutes']);passive[c]=r['passive']==true;}
+ List<Map<String,dynamic>> stepData()=>[for(final n in trackNames) for(final s in group(n)) if(s.text.trim().isNotEmpty) <String,dynamic>{'id':ids[s],'text':s.text.trim(),'timerSeconds':timerSeconds(timers[s]?.text??''),if(parallel) 'track':n,'estimatedMinutes':int.tryParse(estimates[s]!.text),'passive':passive[s]??false}];
+ List<TextEditingController> group(String n)=>steps.where((s)=>tracks[s]!.text==n).toList();
+ String registerTrack(String raw){final n=raw.trim().isEmpty?'Vorbereitung':raw.trim();for(final existing in trackNames){if(existing.toLowerCase()==n.toLowerCase())return existing;}trackNames.add(n);prerequisites[n]={};return n;}
+ @override void initState(){super.initState();final d=widget.data??{};parallel=d['trackNames'] is List||(d['steps'] as List? ?? []).any((r)=>r['track']!=null);name=ctrl(d['name']);portions=ctrl(d['portions']??4);duration=ctrl(d['durationMinutes']??0);tags=ctrl((d['hashtags'] as List? ?? []).join(', '));for(final r in d['ingredients'] as List? ?? []){ingredients.add([ctrl(r['amount']),ctrl(r['unit']),ctrl(r['name'])]);}for(final r in d['steps'] as List? ?? []){final c=ctrl(r['text']);steps.add(c);initStep(c,r as Map);tracks[c]=ctrl(registerTrack('${r['track']??''}'));timers[c]=ctrl(r['timerSeconds']==null?'':(r['timerSeconds']/60).toString());}for(final n in (d['trackNames'] as List? ?? []).whereType<String>()){registerTrack(n);}if(trackNames.isEmpty)registerTrack('Vorbereitung');final stored=d['trackDependencies'];if(stored is Map){for(final n in trackNames){prerequisites[n]!.addAll((stored[n] as List? ?? []).whereType<String>());}}else if(parallel){final prep=trackNames.where((n)=>n.toLowerCase()=='vorbereitung'&&group(n).isNotEmpty).firstOrNull;final end=trackNames.where((n)=>n.toLowerCase()=='abschluss').firstOrNull;for(final n in trackNames){if(n==end){prerequisites[n]!.addAll(trackNames.where((x)=>x!=n&&group(x).isNotEmpty));}else if(prep!=null&&n!=prep){prerequisites[n]!.add(prep);}}final old=(d['steps'] as List? ?? []);final byId={for(final r in old) if(r['id']!=null) r['id']:registerTrack('${r['track']??''}')};for(final r in old){final n=registerTrack('${r['track']??''}');for(final id in (r['dependsOn'] as List? ?? [])){final dep=byId[id];if(dep!=null&&dep!=n)prerequisites[n]!.add(dep);}}}}
+ Future<void> editTrack([String? old]) async {
+ String draft=old??'';String? error;final selected=<String>{...?prerequisites[old]};
+ final result=await showDialog<String>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh)=>AlertDialog(title:Text(old==null?'Strang hinzufügen':'Strang bearbeiten'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[TextFormField(initialValue:draft,onChanged:(v)=>draft=v,decoration:InputDecoration(labelText:'Name',errorText:error)),const Text('Voraussetzungen'),for(final n in trackNames.where((n)=>n!=old))CheckboxListTile(title:Text(n),value:selected.contains(n),onChanged:(v)=>refresh((){if(v==true){selected.add(n);}else{selected.remove(n);}}))])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Abbrechen')),FilledButton(onPressed:(){final n=draft.trim();if(n.isEmpty||trackNames.any((t)=>t!=old&&t.toLowerCase()==n.toLowerCase())){refresh(()=>error='Bitte einen eindeutigen Namen eingeben.');return;}final proposed=<String,Set<String>>{for(final t in trackNames.where((t)=>t!=old))t:{for(final dep in prerequisites[t]!) dep==old?n:dep},n:selected};final issue=trackGraphError(proposed);if(issue!=null){refresh(()=>error=issue);return;}Navigator.pop(ctx,n);},child:const Text('Speichern'))])));
+ if(!mounted||result==null)return;setState((){if(old==null){trackNames.add(result);}else{trackNames[trackNames.indexOf(old)]=result;for(final c in tracks.values){if(c.text==old)c.text=result;}prerequisites.remove(old);for(final d in prerequisites.values){if(d.remove(old))d.add(result);}}prerequisites[result]=selected;parallel=true;});}
+ Future<void> removeTrack(String n) async {if(trackNames.length<2)return;final target=trackNames.firstWhere((x)=>x!=n);final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Strang löschen?'),content:Text('Schritte werden nach $target verschoben. Voraussetzungen zu diesem Strang werden entfernt.'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Abbrechen')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Löschen'))]));if(!mounted||ok!=true)return;setState((){for(final c in group(n)){tracks[c]!.text=target;steps.remove(c);steps.add(c);}trackNames.remove(n);prerequisites.remove(n);for(final d in prerequisites.values){d.remove(n);}});}
+ void addStep(String n)=>setState((){final c=ctrl('');steps.add(c);initStep(c,{});timers[c]=ctrl('');tracks[c]=ctrl(n);});
+ void deleteStep(TextEditingController c)=>setState((){steps.remove(c);retired.addAll([c,timers.remove(c)!,tracks.remove(c)!,estimates.remove(c)!]);ids.remove(c);passive.remove(c);});
+ Future<void> moveStep(TextEditingController c) async {final n=await showDialog<String>(context:context,builder:(ctx)=>SimpleDialog(title:const Text('Schritt verschieben'),children:[for(final n in trackNames.where((n)=>n!=tracks[c]!.text))SimpleDialogOption(onPressed:()=>Navigator.pop(ctx,n),child:Text(n))]));if(!mounted||n==null)return;setState((){tracks[c]!.text=n;steps.remove(c);steps.add(c);});}
+ Widget stepEditor(TextEditingController c,int i)=>editorCard(key:ValueKey(ids[c]),children:[
+ Row(children:[Expanded(child:Text('Arbeitsschritt ${i+1}',style:Theme.of(context).textTheme.titleMedium)),if(parallel&&trackNames.length>1)IconButton(tooltip:'Verschieben',onPressed:listening==c?null:()=>moveStep(c),icon:const Icon(Icons.swap_horiz)),IconButton(tooltip:'Löschen',onPressed:listening==c?null:()=>deleteStep(c),icon:const Icon(Icons.delete_outline))]),
+ field(c,'Anleitung',lines:3),ExpansionTile(key:PageStorageKey('time-${ids[c]}'),title:const Text('Timer und Zeitplanung'),children:[field(timers[c]!,'Timer in Minuten (optional)',numeric:true),field(estimates[c]!,'Geschätzte Dauer in Minuten (optional)',numeric:true),SwitchListTile(title:const Text('Passive Wartezeit'),value:passive[c]??false,onChanged:(v)=>setState(()=>passive[c]=v))])]);
+ Widget stepList(String n){final rows=group(n);return Column(children:[ReorderableListView.builder(shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),buildDefaultDragHandles:false,itemCount:rows.length,onReorder:(a,b)=>setState((){if(b>a)b--;final c=rows.removeAt(a);rows.insert(b,c);final indices=[for(var i=0;i<steps.length;i++)if(tracks[steps[i]]!.text==n)i];for(var i=0;i<indices.length;i++){steps[indices[i]]=rows[i];}}),itemBuilder:(ctx,i)=>Row(key:ValueKey(ids[rows[i]]),children:[ReorderableDragStartListener(index:i,child:const Icon(Icons.drag_handle)),Expanded(child:stepEditor(rows[i],i))])),TextButton.icon(onPressed:()=>addStep(n),icon:const Icon(Icons.add),label:const Text('Arbeitsschritt hinzufügen'))]);}
+ Widget trackEditor()=>ReorderableListView.builder(shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),buildDefaultDragHandles:false,itemCount:trackNames.length,onReorder:(a,b)=>setState((){if(b>a)b--;trackNames.insert(b,trackNames.removeAt(a));}),itemBuilder:(ctx,i){final n=trackNames[i];return Card(key:ValueKey(n),margin:const EdgeInsets.only(bottom:16),clipBehavior:Clip.antiAlias,child:ExpansionTile(key:PageStorageKey('track-$n'),backgroundColor:const Color(0xffedf2e9),collapsedBackgroundColor:const Color(0xffedf2e9),initiallyExpanded:true,title:Row(children:[ReorderableDragStartListener(index:i,child:const Icon(Icons.drag_handle)),Expanded(child:Text(n)),IconButton(onPressed:()=>editTrack(n),icon:const Icon(Icons.edit)),IconButton(onPressed:trackNames.length<2?null:()=>removeTrack(n),icon:const Icon(Icons.delete_outline))]),subtitle:Text(prerequisites[n]!.isEmpty?'Keine Voraussetzungen':'Wartet auf: ${prerequisites[n]!.join(', ')}'),children:[Padding(padding:const EdgeInsets.all(8),child:stepList(n))]));});
+ @override void dispose(){speech.cancel();for(final c in [name,portions,duration,tags,...ingredients.expand((r)=>r),...steps,...timers.values,...tracks.values,...estimates.values,...retired]){c.dispose();}super.dispose();}
+ Future<void> dictate(TextEditingController c, {List<TextEditingController>? ingredient}) async {
+  if(listening!=null){await speech.stop();if(mounted)setState(()=>listening=null);return;}
+  try {final ok=await initializeVoice(status:(status){if(mounted&&(status=='done'||status=='notListening'))setState(()=>listening=null);},error:(message,permanent){if(mounted){setState(()=>listening=null);ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(message)));}});
+  if(!mounted)return;if(!ok){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Spracherkennung nicht verfügbar.')));return;}
+  final prefix=c.text.trim();setState(()=>listening=c);
+  await speech.listen(localeId:'de_AT',onResult:(r){if(!mounted||listening!=c)return;if(ingredient!=null){if(!ingredients.contains(ingredient)||r.recognizedWords.trim().isEmpty)return;final parts=parseIngredient(r.recognizedWords);for(var i=0;i<3;i++){ingredient[i].text=parts[i];}return;}final value=prefix.isEmpty?r.recognizedWords:'$prefix ${r.recognizedWords}';c.value=TextEditingValue(text:value,selection:TextSelection.collapsed(offset:value.length));});
+  }catch(e){if(mounted){setState(()=>listening=null);ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}}
+ }
+ Widget field(TextEditingController c,String label,{bool numeric=false,int lines=1,bool microphone=true})=>TextField(controller:c,keyboardType:numeric?const TextInputType.numberWithOptions(decimal:true):TextInputType.multiline,maxLines:lines,decoration:InputDecoration(labelText:label,suffixIcon:numeric||!microphone?null:IconButton(tooltip:'Diktieren',onPressed:()=>dictate(c),icon:Icon(listening==c?Icons.stop:Icons.mic))));
+ void submit(){speech.stop();listening=null;final p=int.tryParse(portions.text);final t=int.tryParse(duration.text);if(name.text.trim().isEmpty||p==null||p<1||t==null||t<0){setState(()=>editorTab=0);ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Bitte Name, gültige Portionen und Dauer eingeben.')));return;}final rows=stepData();final issue=trackGraphError(prerequisites);if(issue!=null||steps.any((s)=>estimates[s]!.text.trim().isNotEmpty&&(int.tryParse(estimates[s]!.text)==null||int.parse(estimates[s]!.text)<0))){setState(()=>editorTab=2);ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(issue??'Bitte eine gültige Dauer eingeben.')));return;}Navigator.pop(context,{'name':name.text.trim(),'portions':p,'durationMinutes':t,'hashtags':tags.text.split(RegExp(r'[,#\n]+')).map((s)=>s.trim()).where((s)=>s.isNotEmpty).toSet().toList(),'ingredients':ingredients.where((r)=>r[2].text.trim().isNotEmpty).map((r)=>{'amount':r[0].text.trim(),'unit':r[1].text.trim(),'name':r[2].text.trim()}).toList(),if(parallel) 'trackNames':trackNames.toList(),if(parallel) 'trackDependencies':{for(final n in trackNames)n:prerequisites[n]!.toList()},'steps':rows});}
+ Widget editorCard({Key? key,required List<Widget> children})=>Container(key:key,margin:const EdgeInsets.only(bottom:14),padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:Theme.of(context).colorScheme.surface,border:Border.all(color:Theme.of(context).colorScheme.outlineVariant),borderRadius:BorderRadius.circular(14)),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:children));
+ Widget generalTab()=>ListView(key:const PageStorageKey('general'),padding:const EdgeInsets.all(16),children:[editorCard(children:[field(name,'Rezeptname'),const SizedBox(height:12),Row(children:[Expanded(child:field(portions,'Portionen',numeric:true)),const SizedBox(width:12),Expanded(child:field(duration,'Dauer in Minuten',numeric:true))])]),editorCard(children:[field(tags,'Hashtags (Komma getrennt)'),const SizedBox(height:8),Wrap(spacing:6,children:widget.knownTags.map((t)=>ActionChip(label:Text('#$t'),onPressed:(){final values=tags.text.split(',').map((s)=>s.trim()).where((s)=>s.isNotEmpty).toSet()..add(t);tags.text=values.join(', ');})).toList())])]);
+ Widget ingredientCard(List<TextEditingController> ingredient,int i)=>editorCard(key:ObjectKey(ingredient),children:[Row(children:[ReorderableDragStartListener(index:i,child:const Padding(padding:EdgeInsets.only(right:8),child:Icon(Icons.drag_handle))),Expanded(child:Text('Zutat ${i+1}',style:Theme.of(context).textTheme.titleMedium)),IconButton(tooltip:'Ganze Zutat diktieren',onPressed:()=>dictate(ingredient[2],ingredient:ingredient),icon:Icon(listening==ingredient[2]?Icons.stop:Icons.mic)),IconButton(tooltip:'Zutat löschen',onPressed:listening==ingredient[2]?null:()=>setState((){ingredients.remove(ingredient);retired.addAll(ingredient);}),icon:const Icon(Icons.delete_outline))]),Row(children:[Expanded(child:field(ingredient[0],'Menge',microphone:false)),const SizedBox(width:12),Expanded(flex:2,child:field(ingredient[1],'Einheit',microphone:false))]),const SizedBox(height:10),field(ingredient[2],'Zutat',microphone:false)]);
+ Widget ingredientsTab()=>ListView(key:const PageStorageKey('ingredients'),padding:const EdgeInsets.all(16),children:[Text('${ingredients.length} Zutaten',style:Theme.of(context).textTheme.titleLarge),const SizedBox(height:12),ReorderableListView.builder(shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),buildDefaultDragHandles:false,itemCount:ingredients.length,onReorder:(a,b)=>setState((){if(b>a)b--;ingredients.insert(b,ingredients.removeAt(a));}),itemBuilder:(ctx,i)=>ingredientCard(ingredients[i],i)),OutlinedButton.icon(onPressed:()=>setState(()=>ingredients.add([ctrl(''),ctrl(''),ctrl('')])),icon:const Icon(Icons.add),label:const Text('Zutat hinzufügen'))]);
+ Widget preparationTab()=>ListView(key:const PageStorageKey('preparation'),padding:const EdgeInsets.all(16),children:[if(parallel)trackEditor() else stepList(trackNames.first),OutlinedButton.icon(onPressed:()=>editTrack(),icon:const Icon(Icons.add),label:const Text('Zubereitungsstrang hinzufügen'))]);
+ @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Rezept bearbeiten'),actions:[IconButton(tooltip:'Speichern',onPressed:submit,icon:const Icon(Icons.check))]),bottomNavigationBar:SafeArea(child:Padding(padding:const EdgeInsets.all(12),child:FilledButton.icon(onPressed:submit,icon:const Icon(Icons.save),label:const Text('Rezept speichern')))),body:SafeArea(child:Column(children:[Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:8),child:Row(children:[for(final (i,label) in ['Allgemein','Zutaten','Zubereitung'].indexed)Expanded(child:Padding(padding:const EdgeInsets.symmetric(horizontal:2),child:editorTab==i?FilledButton(onPressed:(){FocusScope.of(context).unfocus();},style:FilledButton.styleFrom(padding:const EdgeInsets.symmetric(horizontal:4)),child:Text(label)):OutlinedButton(onPressed:(){FocusScope.of(context).unfocus();setState(()=>editorTab=i);},style:OutlinedButton.styleFrom(padding:const EdgeInsets.symmetric(horizontal:4)),child:Text(label))))])),Expanded(child:IndexedStack(index:editorTab,children:[generalTab(),ingredientsTab(),preparationTab()]))])));
 }
 
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
+class Detail extends StatefulWidget{const Detail({super.key,required this.data,required this.recipeId});final Data data;final String recipeId;@override State<Detail> createState()=>_DetailState();}
+class _DetailState extends State<Detail>{late int portions=widget.data['portions'] as int;Data get data=>widget.data;String amount(dynamic v){final raw='$v';final n=double.tryParse(raw.replaceAll(',','.'));if(n==null)return raw;final scaled=n*portions/(data['portions'] as int);return scaled.toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'),'').replaceAll('.',',');}@override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:Text(data['name'])),body:ListView(padding:const EdgeInsets.all(20),children:[Row(children:[IconButton(onPressed:portions>1?()=>setState(()=>portions--):null,icon:const Icon(Icons.remove)),Text('$portions Portionen'),IconButton(onPressed:()=>setState(()=>portions++),icon:const Icon(Icons.add))]),FilledButton.icon(onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>CookPage(recipeId:widget.recipeId,data:data,portions:portions))),icon:const Icon(Icons.play_arrow),label:const Text('Kochen starten')),Text('${data['durationMinutes']} Minuten'),Text((data['hashtags'] as List).map((t)=>'#$t').join(' ')),const SizedBox(height:20),Text('Zutaten',style:Theme.of(context).textTheme.titleLarge),for(final r in data['ingredients'])ListTile(title:Text('${amount(r['amount'])} ${r['unit']} ${r['name']}')),Text('Zubereitung',style:Theme.of(context).textTheme.titleLarge),for(final (i,r) in (data['steps'] as List).indexed)ListTile(leading:CircleAvatar(child:Text('${i+1}')),title:Text(r['text']),subtitle:r['track']==null?null:Text('${r['track']}'))]));}
 
-  // This widget is the home page of your application. It is stateful, meaning
-  // that it has a State object (defined below) that contains fields that affect
-  // how it looks.
-
-  // This class is the configuration for the state. It holds the values (in this
-  // case the title) provided by the parent (in this case the App widget) and
-  // used by the build method of the State. Fields in a Widget subclass are
-  // always marked "final".
-
-  final String title;
-
-  @override
-  State<MyHomePage> createState() => _MyHomePageState();
-}
-
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
-
-  void _incrementCounter() {
-    setState(() {
-      // This call to setState tells the Flutter framework that something has
-      // changed in this State, which causes it to rerun the build method below
-      // so that the display can reflect the updated values. If we changed
-      // _counter without calling setState(), then the build method would not be
-      // called again, and so nothing would appear to happen.
-      _counter++;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
-    return Scaffold(
-      appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
-      ),
-      body: Center(
-        // Center is a layout widget. It takes a single child and positions it
-        // in the middle of the parent.
-        child: Column(
-          // Column is also a layout widget. It takes a list of children and
-          // arranges them vertically. By default, it sizes itself to fit its
-          // children horizontally, and tries to be as tall as its parent.
-          //
-          // Column has various properties to control how it sizes itself and
-          // how it positions its children. Here we use mainAxisAlignment to
-          // center the children vertically; the main axis here is the vertical
-          // axis because Columns are vertical (the cross axis would be
-          // horizontal).
-          //
-          // TRY THIS: Invoke "debug painting" (choose the "Toggle Debug Paint"
-          // action in the IDE, or press "p" in the console), to see the
-          // wireframe for each widget.
-          mainAxisAlignment: .center,
-          children: [
-            const Text('You have pushed the button this many times:'),
-            Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
-          ],
-        ),
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
-      ),
-    );
-  }
-}

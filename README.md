@@ -1,17 +1,12 @@
-# school_buddy
+# Küchenzauber 0.2.2
+Android Flutter App mit optionalem Family Link. Build: `./build_apps.ps1`. APK im Projekt-Root. Neu: App-Icon und erweiterte Dekagramm-Erkennung. Nicht in dieser Umgebung kompiliert.
 
-A new Flutter project.
+0.3.0: Kochmodus, lokale Fortsetzung, Timer, Vorlesen und einzelne Sprachbefehle. Timer alarmiert nur bei geöffneter App.
 
-## Getting Started
+0.3.2: Sprachbefehle auch aus Zwischenergebnissen, sichtbarer Erkennungstext und Mikrofonstatus, Wiederholungsversuche bei Erkennungsfehlern. Gerätetest ausstehend.
 
-This project is a starting point for a Flutter application.
+## 0.4.0 – Rezepttransfer
+Im Menü oben rechts Import oder Export wählen. Export über Android-Teilen (einzelne, mehrere oder alle Rezepte). JSON UTF-8, Formatversion 1. Import prüft die gesamte Datei vor dem Speichern; gleiche IDs oder Namen werden übersprungen. Keine Kopplungsdaten, Favoriten oder Kochfortschritte im Export. Bei Kopplung werden neue Rezepte über die bestehende Warteschlange synchronisiert. Import ist bei Family Link nicht atomar; bei einem Fehler können bereits übernommene Rezepte erhalten bleiben.
 
-A few resources to get you started if this is your first Flutter project:
-
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+### 0.6.0 – Editor-Vorschau
+Schritte erhalten beim Speichern stabile IDs, optionale Voraussetzungen, geschätzte Minuten und eine Kennzeichnung für passive Wartezeit. Der Editor prüft explizite und stranginterne Abhängigkeiten auf Zyklen. Bestehende Rezepte werden beim Bearbeiten und Speichern ergänzt. Der Kochmodus verwendet bis 0.6.1 weiterhin die bisherige Strangsteuerung; neue Voraussetzungen sind noch nicht wirksam. Nicht als produktives Release verwenden, bevor die Ablaufsteuerung getestet ist.
