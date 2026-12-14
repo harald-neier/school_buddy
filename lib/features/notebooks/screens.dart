@@ -2,6 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart'
     show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'package:image_picker/image_picker.dart';
+import 'package:flutter/services.dart';
+
+import 'dart:typed_data';
 
 import '../../core/store.dart';
 
@@ -397,6 +400,30 @@ class _PageScreenState extends State<PageScreen> {
   late Future<List<NotePage>> data = widget.store.pages(widget.entry.id);
   bool busy = false;
   void refresh() => setState(() => data = widget.store.pages(widget.entry.id));
+  Future<void> scan() async {
+    setState(() => busy = true);
+    try {
+      final pages = await const MethodChannel('at.schoolbuddy/document_scanner')
+          .invokeListMethod<Uint8List>('scan');
+      if (pages == null) return;
+      for (final bytes in pages) {
+        if (bytes.length > 20 * 1024 * 1024) {
+          throw Exception('Datei zu groß (max. 20 MB)');
+        }
+      }
+      for (final bytes in pages) {
+        await widget.store.addPage(widget.entry.id, bytes);
+      }
+    } catch (e) {
+      if (mounted) error(context, e);
+    } finally {
+      if (mounted) {
+        setState(() => busy = false);
+        refresh();
+      }
+    }
+  }
+
   Future<void> add(bool camera) async {
     setState(() => busy = true);
     try {
@@ -443,7 +470,14 @@ class _PageScreenState extends State<PageScreen> {
         child: Wrap(
           alignment: WrapAlignment.center,
           spacing: 12,
+          runSpacing: 8,
           children: [
+            if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+              FilledButton.icon(
+                onPressed: busy ? null : scan,
+                icon: const Icon(Icons.document_scanner),
+                label: const Text('Scannen'),
+              ),
             if (!kIsWeb &&
                 (defaultTargetPlatform == TargetPlatform.android ||
                     defaultTargetPlatform == TargetPlatform.iOS))
