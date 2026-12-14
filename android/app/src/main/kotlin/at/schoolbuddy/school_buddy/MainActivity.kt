@@ -23,6 +23,7 @@ class MainActivity : FlutterActivity() {
                     result.error("BUSY", "Scanner ist bereits geöffnet", null)
                 } else {
                     pending = result
+                    try {
                     val options = GmsDocumentScannerOptions.Builder()
                         .setGalleryImportAllowed(true)
                         .setPageLimit(10)
@@ -38,14 +39,20 @@ class MainActivity : FlutterActivity() {
                             }
                         }
                         .addOnFailureListener { fail(it) }
+                    } catch (e: Exception) {
+                        fail(e)
+                    } catch (e: LinkageError) {
+                        fail(e)
+                    }
                 }
             }
     }
 
-    private fun fail(e: Exception) {
+    private fun fail(e: Throwable) {
         val result = pending
         pending = null
-        result?.error("SCAN_FAILED", e.localizedMessage ?: "Scanner nicht verfügbar", null)
+        android.util.Log.e("SchoolBuddyScanner", "Scanner failed", e)
+        result?.error("SCAN_FAILED", "Dokumentenscanner konnte nicht gestartet oder verarbeitet werden.", null)
     }
 
     @Deprecated("Activity result callback")

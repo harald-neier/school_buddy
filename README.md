@@ -13,3 +13,6 @@ Google Play-Dienste können beim ersten Start Scanner-Komponenten herunterladen.
 Die Bilder werden lokal als JPEG in der bestehenden Datenbank gespeichert.
 Foto und Galerie bleiben als Alternativen verfügbar. Andere Plattformen behalten
 vorerst ihre bisherigen Importfunktionen.
+
+### 0.1.4
+Reader: pinch zoom, double tap, pan while zoomed, horizontal swipe at base scale, and reset zoom button.

@@ -20,15 +20,21 @@ class NotePage {
 }
 
 class SchoolStore {
-  SchoolStore() : _db = driftDatabase(name: 'school_buddy');
-  final QueryExecutor _db;
+  SchoolStore() : _db = _SchoolDatabase(driftDatabase(name: 'school_buddy'));
+  final _SchoolDatabase _db;
   final _uuid = const Uuid();
   Future<void> open() async {
-    await _db.ensureOpen(_Schema());
+    await _db.customSelect('SELECT 1').get();
   }
 
+  Future<List<Map<String, Object?>>> _select(
+    String sql, List<Object> args,
+  ) async => (await _db.customSelect(sql, variables: [
+    for (final arg in args) Variable<String>(arg as String),
+  ]).get()).map((row) => row.data).toList();
+
   Future<List<Notebook>> notebooks() async =>
-      (await _db.runSelect('SELECT * FROM notebooks ORDER BY name', []))
+      (await _select('SELECT * FROM notebooks ORDER BY name', []))
           .map(
             (r) => Notebook(
               r['id'] as String,
@@ -38,18 +44,18 @@ class SchoolStore {
           )
           .toList();
   Future<void> saveNotebook(String? id, String name, int color) async {
-    await _db.runInsert(
+    await _db.customStatement(
       'INSERT INTO notebooks VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,color=excluded.color',
       [id ?? _uuid.v4(), name, color],
     );
   }
 
   Future<void> deleteNotebook(String id) async {
-    await _db.runDelete('DELETE FROM notebooks WHERE id=?', [id]);
+    await _db.customStatement('DELETE FROM notebooks WHERE id=?', [id]);
   }
 
   Future<List<NoteEntry>> entries(String id) async =>
-      (await _db.runSelect(
+      (await _select(
             'SELECT * FROM entries WHERE notebook_id=? ORDER BY date DESC, title',
             [id],
           ))
@@ -67,36 +73,36 @@ class SchoolStore {
     String title,
     String date,
   ) async {
-    await _db.runInsert(
+    await _db.customStatement(
       'INSERT INTO entries VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,date=excluded.date',
       [id ?? _uuid.v4(), notebook, title, date],
     );
   }
 
   Future<void> deleteEntry(String id) async {
-    await _db.runDelete('DELETE FROM entries WHERE id=?', [id]);
+    await _db.customStatement('DELETE FROM entries WHERE id=?', [id]);
   }
 
-  Future<List<NotePage>> pages(String id) async => (await _db.runSelect(
+  Future<List<NotePage>> pages(String id) async => (await _select(
     'SELECT id,bytes FROM pages WHERE entry_id=? ORDER BY position',
     [id],
   )).map((r) => NotePage(r['id'] as String, r['bytes'] as Uint8List)).toList();
   Future<void> addPage(String entry, Uint8List bytes) async {
-    await _db.runInsert(
+    await _db.customStatement(
       'INSERT INTO pages SELECT ?,?,?,COALESCE(MAX(position),-1)+1 FROM pages WHERE entry_id=?',
       [_uuid.v4(), entry, bytes, entry],
     );
   }
 
   Future<void> deletePage(String id) async {
-    await _db.runDelete('DELETE FROM pages WHERE id=?', [id]);
+    await _db.customStatement('DELETE FROM pages WHERE id=?', [id]);
   }
 
   Future<void> reorder(List<NotePage> pages) async {
     if (pages.isEmpty) return;
     final cases = List.filled(pages.length, 'WHEN ? THEN ?').join(' ');
     final placeholders = List.filled(pages.length, '?').join(',');
-    await _db.runUpdate(
+    await _db.customStatement(
       'UPDATE pages SET position=CASE id $cases END WHERE id IN ($placeholders)',
       [
         for (var i = 0; i < pages.length; i++) ...[pages[i].id, i],
@@ -106,26 +112,33 @@ class SchoolStore {
   }
 }
 
-class _Schema implements QueryExecutorUser {
+class _SchoolDatabase extends GeneratedDatabase {
+  _SchoolDatabase(QueryExecutor executor) : super(executor);
+
+  @override
+  Iterable<TableInfo<Table, Object?>> get allTables => const [];
+
+  @override
+  List<DatabaseSchemaEntity> get allSchemaEntities => const [];
+
   @override
   int get schemaVersion => 1;
   @override
-  Future<void> beforeOpen(
-    QueryExecutor executor,
-    OpeningDetails details,
-  ) async {
-    await executor.runCustom('PRAGMA foreign_keys=ON', []);
-    await executor.runCustom(
+  MigrationStrategy get migration => MigrationStrategy(
+    beforeOpen: (details) async {
+    await customStatement('PRAGMA foreign_keys=ON', []);
+    await customStatement(
       'CREATE TABLE IF NOT EXISTS notebooks(id TEXT PRIMARY KEY,name TEXT NOT NULL,color INTEGER NOT NULL)',
       [],
     );
-    await executor.runCustom(
+    await customStatement(
       'CREATE TABLE IF NOT EXISTS entries(id TEXT PRIMARY KEY,notebook_id TEXT NOT NULL REFERENCES notebooks(id) ON DELETE CASCADE,title TEXT NOT NULL,date TEXT NOT NULL)',
       [],
     );
-    await executor.runCustom(
+    await customStatement(
       'CREATE TABLE IF NOT EXISTS pages(id TEXT PRIMARY KEY,entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,bytes BLOB NOT NULL,position INTEGER NOT NULL)',
       [],
     );
-  }
+      },
+  );
 }

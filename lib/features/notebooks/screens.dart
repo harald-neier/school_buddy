@@ -415,7 +415,12 @@ class _PageScreenState extends State<PageScreen> {
         await widget.store.addPage(widget.entry.id, bytes);
       }
     } catch (e) {
-      if (mounted) error(context, e);
+      debugPrint('Scannerfehler: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Scanner nicht verfügbar. Bitte erneut versuchen oder Foto verwenden.'),
+        ));
+      }
     } finally {
       if (mounted) {
         setState(() => busy = false);
@@ -576,24 +581,82 @@ class Reader extends StatefulWidget {
 
 class _ReaderState extends State<Reader> {
   late int index = widget.start;
-  late final controller = PageController(initialPage: index);
+  final transform = TransformationController();
+  Offset? gestureStart;
+  Offset? gestureEnd;
+  Offset doubleTapPosition = Offset.zero;
+  bool canSwipe = false;
+
+  bool get zoomed => transform.value.getMaxScaleOnAxis() > 1.01;
+
+  void resetZoom() {
+    transform.value = transform.value.clone()..setIdentity();
+  }
+
+  void changePage(int next) {
+    if (next < 0 || next >= widget.pages.length || next == index) return;
+    resetZoom();
+    setState(() => index = next);
+  }
+
+  void toggleZoom() {
+    if (zoomed) {
+      resetZoom();
+      return;
+    }
+    const scale = 2.5;
+    final matrix = transform.value.clone()..setIdentity();
+    matrix.setEntry(0, 0, scale);
+    matrix.setEntry(1, 1, scale);
+    matrix.setEntry(2, 2, scale);
+    matrix.setEntry(0, 3, doubleTapPosition.dx * (1 - scale));
+    matrix.setEntry(1, 3, doubleTapPosition.dy * (1 - scale));
+    transform.value = matrix;
+  }
+
   @override
   void dispose() {
-    controller.dispose();
+    transform.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text('Seite ${index + 1} / ${widget.pages.length}')),
-    body: PageView.builder(
-      controller: controller,
-      itemCount: widget.pages.length,
-      onPageChanged: (i) => setState(() => index = i),
-      itemBuilder: (_, i) => InteractiveViewer(
+    body: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onDoubleTapDown: (details) => doubleTapPosition = details.localPosition,
+      onDoubleTap: toggleZoom,
+      child: InteractiveViewer(
+        key: ValueKey(index),
+        transformationController: transform,
+        minScale: 1,
         maxScale: 5,
-        child: Center(
-          child: Image.memory(widget.pages[i].bytes, fit: BoxFit.contain),
+        onInteractionStart: (details) {
+          gestureStart = details.localFocalPoint;
+          gestureEnd = gestureStart;
+          canSwipe = !zoomed && details.pointerCount == 1;
+        },
+        onInteractionUpdate: (details) {
+          gestureEnd = details.localFocalPoint;
+          if (details.pointerCount != 1 || zoomed ||
+              (details.scale - 1).abs() > 0.01) {
+            canSwipe = false;
+          }
+        },
+        onInteractionEnd: (_) {
+          final start = gestureStart;
+          final end = gestureEnd;
+          final swipe = canSwipe && !zoomed;
+          canSwipe = false;
+          if (!swipe || start == null || end == null) return;
+          final delta = end - start;
+          if (delta.dx.abs() >= 65 && delta.dx.abs() > delta.dy.abs() * 1.5) {
+            changePage(index + (delta.dx < 0 ? 1 : -1));
+          }
+        },
+        child: SizedBox.expand(
+          child: Image.memory(widget.pages[index].bytes, fit: BoxFit.contain),
         ),
       ),
     ),
@@ -602,21 +665,18 @@ class _ReaderState extends State<Reader> {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           IconButton(
-            onPressed: index == 0
-                ? null
-                : () => controller.previousPage(
-                    duration: const Duration(milliseconds: 200),
-                    curve: Curves.easeOut,
-                  ),
+            onPressed: index == 0 ? null : () => changePage(index - 1),
             icon: const Icon(Icons.chevron_left),
+          ),
+          IconButton(
+            tooltip: 'Originalgröße',
+            onPressed: resetZoom,
+            icon: const Icon(Icons.fit_screen),
           ),
           IconButton(
             onPressed: index == widget.pages.length - 1
                 ? null
-                : () => controller.nextPage(
-                    duration: const Duration(milliseconds: 200),
-                    curve: Curves.easeOut,
-                  ),
+                : () => changePage(index + 1),
             icon: const Icon(Icons.chevron_right),
           ),
         ],
