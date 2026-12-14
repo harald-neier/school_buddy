@@ -28,10 +28,19 @@ class SchoolStore {
   }
 
   Future<List<Map<String, Object?>>> _select(
-    String sql, List<Object> args,
-  ) async => (await _db.customSelect(sql, variables: [
-    for (final arg in args) Variable<String>(arg as String),
-  ]).get()).map((row) => row.data).toList();
+    String sql,
+    List<Object> args,
+  ) async =>
+      (await _db
+              .customSelect(
+                sql,
+                variables: [
+                  for (final arg in args) Variable<String>(arg as String),
+                ],
+              )
+              .get())
+          .map((row) => row.data)
+          .toList();
 
   Future<List<Notebook>> notebooks() async =>
       (await _select('SELECT * FROM notebooks ORDER BY name', []))
@@ -126,19 +135,19 @@ class _SchoolDatabase extends GeneratedDatabase {
   @override
   MigrationStrategy get migration => MigrationStrategy(
     beforeOpen: (details) async {
-    await customStatement('PRAGMA foreign_keys=ON', []);
-    await customStatement(
-      'CREATE TABLE IF NOT EXISTS notebooks(id TEXT PRIMARY KEY,name TEXT NOT NULL,color INTEGER NOT NULL)',
-      [],
-    );
-    await customStatement(
-      'CREATE TABLE IF NOT EXISTS entries(id TEXT PRIMARY KEY,notebook_id TEXT NOT NULL REFERENCES notebooks(id) ON DELETE CASCADE,title TEXT NOT NULL,date TEXT NOT NULL)',
-      [],
-    );
-    await customStatement(
-      'CREATE TABLE IF NOT EXISTS pages(id TEXT PRIMARY KEY,entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,bytes BLOB NOT NULL,position INTEGER NOT NULL)',
-      [],
-    );
-      },
+      await customStatement('PRAGMA foreign_keys=ON', []);
+      await customStatement(
+        'CREATE TABLE IF NOT EXISTS notebooks(id TEXT PRIMARY KEY,name TEXT NOT NULL,color INTEGER NOT NULL)',
+        [],
+      );
+      await customStatement(
+        'CREATE TABLE IF NOT EXISTS entries(id TEXT PRIMARY KEY,notebook_id TEXT NOT NULL REFERENCES notebooks(id) ON DELETE CASCADE,title TEXT NOT NULL,date TEXT NOT NULL)',
+        [],
+      );
+      await customStatement(
+        'CREATE TABLE IF NOT EXISTS pages(id TEXT PRIMARY KEY,entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,bytes BLOB NOT NULL,position INTEGER NOT NULL)',
+        [],
+      );
+    },
   );
 }

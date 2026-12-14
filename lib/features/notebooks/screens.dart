@@ -417,9 +417,13 @@ class _PageScreenState extends State<PageScreen> {
     } catch (e) {
       debugPrint('Scannerfehler: $e');
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Scanner nicht verfügbar. Bitte erneut versuchen oder Foto verwenden.'),
-        ));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Scanner nicht verfügbar. Bitte erneut versuchen oder Foto verwenden.',
+            ),
+          ),
+        );
       }
     } finally {
       if (mounted) {
@@ -639,7 +643,8 @@ class _ReaderState extends State<Reader> {
         },
         onInteractionUpdate: (details) {
           gestureEnd = details.localFocalPoint;
-          if (details.pointerCount != 1 || zoomed ||
+          if (details.pointerCount != 1 ||
+              zoomed ||
               (details.scale - 1).abs() > 0.01) {
             canSwipe = false;
           }
