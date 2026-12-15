@@ -39,3 +39,16 @@ Reset-password-Mail `{{ .Token }}` enthalten. PKCE-Links benötigen den Browser,
 in dem die Anfrage gestartet wurde; geräteübergreifend den OTP verwenden.
 Native Apps verwenden für Links die Webadresse. Native Deep Links sind noch
 nicht eingerichtet. Lokal gespeicherte Hefte bleiben unabhängig vom Konto.
+
+## 0.3.0 – Cloud-Datenbank (Grundlage)
+Die initiale Migration aus 0.2.0 enthält bereits die drei Cloud-Tabellen und
+RLS. Falls noch nicht ausgeführt, zuerst 202612140001_initial.sql ausführen.
+Danach einmalig 202612150001_cloud_foundation.sql im Supabase SQL Editor
+vollständig ausführen. Im angemeldeten Kontobereich Cloud-Datenbank prüfen.
+Der Test ist ausschließlich lesend; lokale Hefte werden nicht übertragen.
+Die lokale Datenbank bleibt geräteweit. Keine echten Schülerdaten für Tests.
+Hard-Deletes durch normale Clients sind gesperrt; gelöschte Datensätze bleiben
+als Tombstones erhalten. Eltern-Löschung wird bei der Statusabfrage berücksichtigt.
+Die spätere Synchronisierung muss Konflikte, Eltern-Löschung, lokale Kontotrennung,
+serverseitige Änderungsreihenfolge und Storage-Bereinigung gesondert behandeln.
+Keine Freigaben oder automatische Synchronisierung in dieser Version.

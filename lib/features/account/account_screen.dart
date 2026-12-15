@@ -175,6 +175,19 @@ class _AccountScreenState extends State<AccountScreen> with WidgetsBindingObserv
         const SizedBox(height: 24),
         if (signedIn) ...[
           Text('Angemeldet als ${user.email ?? "Benutzer"}'),
+          OutlinedButton(
+            onPressed: busy ? null : () => perform(() async {
+              final result = await c.rpc('sb_cloud_status');
+              if (!mounted) return;
+              if (result is! Map || result['schema_version'] != 3) {
+                setState(() => message = 'Unerwartete Cloud-Datenbankversion.');
+                return;
+              }
+              setState(() => message = 'Cloud-Datenbank erreichbar (Schema 3).\n'
+                  'Schulhefte: ${result['notebooks']} · Einträge: ${result['entries']} · Seiten: ${result['pages']}');
+            }),
+            child: const Text('Cloud-Datenbank prüfen'),
+          ),
           OutlinedButton(onPressed: busy ? null : () => perform(() async { await c.auth.signOut(); if (mounted) changeMode(_Mode.login); }), child: const Text('Abmelden')),
         ] else ...[
           Text(label, style: Theme.of(context).textTheme.titleLarge),
