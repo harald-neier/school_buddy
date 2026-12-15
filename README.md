@@ -16,3 +16,26 @@ vorerst ihre bisherigen Importfunktionen.
 
 ### 0.1.4
 Reader: pinch zoom, double tap, pan while zoomed, horizontal swipe at base scale, and reset zoom button.
+
+## Cloud-Konto (0.2.0)
+
+Optional über das Kontosymbol. Lokale Daten bleiben unverändert und werden noch nicht synchronisiert. Supabase wird erst beim Öffnen des Kontobereichs initialisiert. Die öffentliche Projektkonfiguration ist im Client enthalten.
+
+Im Supabase SQL Editor die Migration `supabase/migrations/202612140001_initial.sql` einmalig ausführen. E-Mail-Bestätigung aktiv lassen. Unter Authentication / Email Templates / Confirm signup den Bestätigungscode `{{ .Token }}` in die Vorlage aufnehmen (statt eines Bestätigungslinks für diesen Test). Der Standard-Maildienst kann Empfänger einschränken; zunächst ein im Dashboard manuell bestätigtes Testkonto verwenden oder eigenes SMTP konfigurieren. Passwort-Reset, automatische Profilerstellung und Synchronisierung folgen separat. Keine echten Schülerdaten für die Server-Tests verwenden. Die lokale Datenbank ist weiterhin geräteweit, nicht kontogetrennt.
+
+## Web (0.2.1)
+
+Run `powershell -ExecutionPolicy Bypass -File .\build_web.ps1` to fetch the
+SQLite WASM and Drift worker matching pubspec.lock and build the web release.
+The script requires access to the upstream GitHub releases. Deploy build/web
+only after the script succeeds. Web database initialization errors are shown
+in the app instead of escaping during widget construction. Browser storage
+is local to the origin and is not cloud synchronization.
+
+## 0.2.2 – Benutzerverwaltung
+Registrierung mit Link oder OTP, erneutes Senden mit 60-Sekunden-Countdown,
+Passwort-Wiederherstellung per OTP und Web-Callback. In Supabase muss auch die
+Reset-password-Mail `{{ .Token }}` enthalten. PKCE-Links benötigen den Browser,
+in dem die Anfrage gestartet wurde; geräteübergreifend den OTP verwenden.
+Native Apps verwenden für Links die Webadresse. Native Deep Links sind noch
+nicht eingerichtet. Lokal gespeicherte Hefte bleiben unabhängig vom Konto.

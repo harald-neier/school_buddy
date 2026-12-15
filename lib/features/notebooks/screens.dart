@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'dart:typed_data';
 
 import '../../core/store.dart';
+import '../account/account_screen.dart';
 
 const colors = [
   0xff315c9b,
@@ -65,7 +66,19 @@ class _NotebookScreenState extends State<NotebookScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('School Buddy')),
+    appBar: AppBar(
+      title: const Text('School Buddy'),
+      actions: [
+        IconButton(
+          tooltip: 'Cloud-Konto',
+          icon: const Icon(Icons.account_circle_outlined),
+          onPressed: () => Navigator.push<void>(
+            context,
+            MaterialPageRoute<void>(builder: (_) => const AccountScreen()),
+          ),
+        ),
+      ],
+    ),
     floatingActionButton: FloatingActionButton.extended(
       onPressed: () => edit(),
       icon: const Icon(Icons.add),
