@@ -52,3 +52,6 @@ als Tombstones erhalten. Eltern-Löschung wird bei der Statusabfrage berücksich
 Die spätere Synchronisierung muss Konflikte, Eltern-Löschung, lokale Kontotrennung,
 serverseitige Änderungsreihenfolge und Storage-Bereinigung gesondert behandeln.
 Keine Freigaben oder automatische Synchronisierung in dieser Version.
+
+## 0.4.0 – Cloud storage diagnostic
+The existing private notebook-pages bucket and owner-prefix policy from the initial migration are reused. Account > Cloud-Bildspeicher testen selects a test image, compresses it to JPEG (long edge max 2400 px, quality 90), uploads it under the authenticated user's test prefix, downloads and compares bytes, and removes it explicitly. No notebook metadata is uploaded. Delete test objects before leaving; interrupted sessions may leave test objects in Storage. No automatic synchronization or persistent retry queue yet. The progress indicator is indeterminate. Check bucket and policies using supabase/tests/storage_check.sql; cross-account access must be tested separately via Storage API.

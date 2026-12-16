@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../storage/storage_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -188,6 +189,7 @@ class _AccountScreenState extends State<AccountScreen> with WidgetsBindingObserv
             }),
             child: const Text('Cloud-Datenbank prüfen'),
           ),
+          OutlinedButton(onPressed: busy ? null : () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => StorageScreen(client: c))), child: const Text('Cloud-Bildspeicher testen')),
           OutlinedButton(onPressed: busy ? null : () => perform(() async { await c.auth.signOut(); if (mounted) changeMode(_Mode.login); }), child: const Text('Abmelden')),
         ] else ...[
           Text(label, style: Theme.of(context).textTheme.titleLarge),
