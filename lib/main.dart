@@ -23,6 +23,7 @@ class _SchoolBuddyState extends State<SchoolBuddy> {
     theme: ThemeData(
       colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff315c9b)),
       useMaterial3: true,
+      inputDecorationTheme: const InputDecorationTheme(border: OutlineInputBorder()),
     ),
     home: AccountScreen(recovery: authPage && Uri.base.path == '/auth/reset-password', onClose: () => setState(() => authPage = false), root: true),
   );

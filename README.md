@@ -65,3 +65,6 @@ prozentuale Größenänderung. Keine Änderungen an Supabase oder Synchronisieru
 
 ## 0.4.2 – Adaptive Bildaufbereitung
 Kleine JPEG/PNG/WebP-Originale bis 512 KiB ohne EXIF-Korrektur bleiben unverändert, auch oberhalb von 2400 Pixeln. Größere Bilder werden bei Bedarf verkleinert und als JPEG mit 90/85/80 Prozent kodiert. Geeignete kleinere Originale bleiben erhalten. Dateiendung und MIME folgen dem Ergebnis. Diagnose zeigt Format, Auflösung und EXIF-Ausrichtung.
+
+### 0.5.1
+Vor dem Deployment `supabase/migrations/202612160002_organization.sql` einmalig im SQL Editor ausführen. Schulen, Schuljahre und Klassen werden ausschließlich über geschützte Admin-RPCs verwaltet. Klassenwechsel ins nächste Schuljahr erfolgt über Bearbeiten (Name und Schuljahr ändern); ID bleibt erhalten. Archivierung statt Löschung. Mitgliedschaften und QR-Codes folgen in 0.5.2; bestehende Zugriffssperren bleiben unverändert.

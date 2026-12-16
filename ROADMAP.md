@@ -1,6 +1,6 @@
 # Roadmap
 - 0.5.0 Admin und serverseitige Zugriffssperre; lokale Schulhefte vorübergehend deaktiviert, keine Datenlöschung.
-- 0.5.1 Schulen, Klassen, Schuljahre
+- 0.5.1 Schulen, Klassen, Schuljahre und überarbeitete Einstiegsseiten
 - 0.5.2 QR-Einladungen und Mitgliedschaften
 - 0.5.3 Offline-Berechtigungen und Zugriffsschutz
 - 0.6.0 Fächer und Wochenplan

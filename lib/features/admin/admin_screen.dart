@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../storage/storage_screen.dart';
+import 'organization_screen.dart';
 
 class AccessPanel extends StatefulWidget {
   const AccessPanel({super.key, required this.client});
@@ -18,15 +19,15 @@ class _AccessPanelState extends State<AccessPanel> {
     final data = snapshot.data;
     if (data is! Map) return const Text('Berechtigung unbekannt.');
     return Column(children: [
-      if (data['blocked'] == true) const Text('Dein Konto ist gesperrt.')
+      if (data['blocked'] == true) const _AccessNotice(icon: Icons.lock_outline, title: 'Dein Konto ist gesperrt', detail: 'Bitte wende dich an deine School-Buddy-Administration, wenn du Fragen zur Freischaltung hast.')
       else if (data['admin'] == true) ...[
-        const Text('Administrator'),
+        const _AccessNotice(icon: Icons.admin_panel_settings, title: 'Administration', detail: 'Verwalte deine Schulorganisation und Benutzer.'),
         FilledButton(onPressed: () async {
           await Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) => AdminScreen(client: widget.client)));
           if (mounted) refresh();
         }, child: const Text('Administration')),
         OutlinedButton(onPressed: () => Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) => StorageScreen(client: widget.client))), child: const Text('Cloud-Bildspeicher testen')),
-      ] else const Text('Du bist noch keiner Klasse zugeordnet.'),
+      ] else const _AccessNotice(icon: Icons.groups, title: 'Deine Klasse wartet auf dich', detail: 'Du bist angemeldet, aber noch keiner Klasse zugeordnet. Der Beitritt per Einladungs-QR-Code folgt in Version 0.5.2.'),
       TextButton(onPressed: refresh, child: const Text('Berechtigung aktualisieren')),
     ]);
   });
@@ -56,11 +57,25 @@ class _AdminScreenState extends State<AdminScreen> {
     if (snapshot.hasError) return const Center(child: Text('Benutzerliste nicht verfügbar.'));
     if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
     final list = snapshot.data as List;
-    return ListView.builder(itemCount: list.length, itemBuilder: (context, index) {
+    return ListView.builder(padding: const EdgeInsets.all(16), itemCount: list.length + 1, itemBuilder: (context, index) {
+      if (index == 0) return Card(child: ListTile(leading: const Icon(Icons.school), title: const Text("Schulen & Klassen"), subtitle: const Text("Schuljahre und Unterrichtsgruppen verwalten"), trailing: const Icon(Icons.chevron_right), onTap: () => Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) => OrganizationScreen(client: widget.client)))));
+      index--;
       final user = list[index] as Map;
       final admin = user['admin'] == true;
       final blocked = user['blocked'] == true;
       return ListTile(title: Text('${user['email'] ?? user['id']}'), subtitle: Text('${admin ? 'Administrator' : blocked ? 'Gesperrt' : 'Ohne Klasse'}\nRegistriert: ${user['created_at']}'), trailing: admin ? null : TextButton(onPressed: busy ? null : () => block(user), child: Text(blocked ? 'Entsperren' : 'Sperren')));
     });
   }));
+}
+
+class _AccessNotice extends StatelessWidget {
+  const _AccessNotice({required this.icon, required this.title, required this.detail});
+  final IconData icon;
+  final String title, detail;
+  @override
+  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.symmetric(vertical: 20), child: Column(children: [
+    CircleAvatar(radius: 34, backgroundColor: Theme.of(context).colorScheme.primaryContainer, child: Icon(icon, size: 34, color: Theme.of(context).colorScheme.onPrimaryContainer)),
+    const SizedBox(height: 16), Text(title, textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleLarge),
+    const SizedBox(height: 8), Text(detail, textAlign: TextAlign.center),
+  ]));
 }

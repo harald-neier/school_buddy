@@ -162,7 +162,7 @@ class _AccountScreenState extends State<AccountScreen> with WidgetsBindingObserv
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Cloud-Konto')),
+    appBar: AppBar(title: const Text('School Buddy')),
     body: FutureBuilder<Supabase>(future: connection, builder: (context, snapshot) {
       if (snapshot.hasError) return Center(child: TextButton(onPressed: () => setState(() => connection = connect()), child: const Text('Cloud nicht verfügbar – erneut versuchen')));
       if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
@@ -172,15 +172,20 @@ class _AccountScreenState extends State<AccountScreen> with WidgetsBindingObserv
       final otp = mode == _Mode.confirm || mode == _Mode.recoveryCode;
       final signedIn = user != null && !recovery;
       final label = switch (mode) { _Mode.login => 'Anmelden', _Mode.signup => 'Konto erstellen', _Mode.confirm => 'E-Mail bestätigen', _Mode.recovery => 'E-Mail senden', _Mode.recoveryCode => 'Code bestätigen', _Mode.newPassword => 'Neues Passwort speichern' };
-      return Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 480), child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(24), children: [
-        const Text('School Buddy benötigt eine aktive Klassenzugehörigkeit. Die Klassenverwaltung folgt in einer späteren Version.'),
+      return Container(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Theme.of(context).colorScheme.primaryContainer, Theme.of(context).colorScheme.surface])), child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 480), child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(24), children: [
+        Center(child: ClipRRect(borderRadius: BorderRadius.circular(24), child: Image.asset('assets/school_buddy.png', width: 88, height: 88))),
+        const SizedBox(height: 16),
+        Text('School Buddy', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineMedium),
+        const Text('Deine Schule. Deine Mitschriften. Immer dabei.', textAlign: TextAlign.center),
         const SizedBox(height: 24),
+        Card(child: Padding(padding: const EdgeInsets.all(20), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (signedIn) ...[
-          Text('Angemeldet als ${user.email ?? "Benutzer"}'),
+          Text('Angemeldet als ${user.email ?? "Benutzer"}', textAlign: TextAlign.center),
           AccessPanel(client: c, key: ValueKey(user.id)),
           OutlinedButton(onPressed: busy ? null : () => perform(() async { await c.auth.signOut(); if (mounted) changeMode(_Mode.login); }), child: const Text('Abmelden')),
         ] else ...[
-          Text(label, style: Theme.of(context).textTheme.titleLarge),
+          Text(mode == _Mode.login ? 'Willkommen zurück!' : label, style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 12),
           if (mode == _Mode.confirm) const Text('Gib den sechsstelligen Code aus deiner E-Mail ein oder klicke auf den Aktivierungslink. Falls du den Link auf einem anderen Gerät öffnest, melde dich danach hier an.'),
           if (mode == _Mode.recoveryCode) const Text('Gib den Code aus der Passwort-E-Mail ein oder öffne den Link im selben Browser, in dem du ihn angefordert hast.'),
           if (mode != _Mode.newPassword) TextField(controller: email, enabled: !busy && mode != _Mode.confirm, keyboardType: TextInputType.emailAddress, autocorrect: false, decoration: const InputDecoration(labelText: 'E-Mail-Adresse')),
@@ -202,7 +207,8 @@ class _AccountScreenState extends State<AccountScreen> with WidgetsBindingObserv
         if (busy) const LinearProgressIndicator(),
         if (message != null) Padding(padding: const EdgeInsets.only(top: 16), child: Text(message!)),
         if (!widget.root) TextButton(onPressed: busy ? null : widget.onClose ?? () => Navigator.pop(context), child: const Text('Zurück zu meinen Schulheften')),
-      ])));
+        ]))),
+      ]))));
     }),
   );
 }
