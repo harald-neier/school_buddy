@@ -1,5 +1,5 @@
 import 'dart:async';
-import '../storage/storage_screen.dart';
+import '../admin/admin_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -20,8 +20,9 @@ Future<Supabase> _connect() async {
 enum _Mode { login, signup, confirm, recovery, recoveryCode, newPassword }
 
 class AccountScreen extends StatefulWidget {
-  const AccountScreen({super.key, this.recovery = false, this.onClose});
+  const AccountScreen({super.key, this.recovery = false, this.onClose, this.root = false});
   final bool recovery;
+  final bool root;
   final VoidCallback? onClose;
   @override
   State<AccountScreen> createState() => _AccountScreenState();
@@ -172,24 +173,11 @@ class _AccountScreenState extends State<AccountScreen> with WidgetsBindingObserv
       final signedIn = user != null && !recovery;
       final label = switch (mode) { _Mode.login => 'Anmelden', _Mode.signup => 'Konto erstellen', _Mode.confirm => 'E-Mail bestätigen', _Mode.recovery => 'E-Mail senden', _Mode.recoveryCode => 'Code bestätigen', _Mode.newPassword => 'Neues Passwort speichern' };
       return Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 480), child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(24), children: [
-        const Text('Deine Schulhefte bleiben auf diesem Gerät. Die Synchronisierung folgt in einer späteren Version.'),
+        const Text('School Buddy benötigt eine aktive Klassenzugehörigkeit. Die Klassenverwaltung folgt in einer späteren Version.'),
         const SizedBox(height: 24),
         if (signedIn) ...[
           Text('Angemeldet als ${user.email ?? "Benutzer"}'),
-          OutlinedButton(
-            onPressed: busy ? null : () => perform(() async {
-              final result = await c.rpc('sb_cloud_status');
-              if (!mounted) return;
-              if (result is! Map || result['schema_version'] != 3) {
-                setState(() => message = 'Unerwartete Cloud-Datenbankversion.');
-                return;
-              }
-              setState(() => message = 'Cloud-Datenbank erreichbar (Schema 3).\n'
-                  'Schulhefte: ${result['notebooks']} · Einträge: ${result['entries']} · Seiten: ${result['pages']}');
-            }),
-            child: const Text('Cloud-Datenbank prüfen'),
-          ),
-          OutlinedButton(onPressed: busy ? null : () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => StorageScreen(client: c))), child: const Text('Cloud-Bildspeicher testen')),
+          AccessPanel(client: c, key: ValueKey(user.id)),
           OutlinedButton(onPressed: busy ? null : () => perform(() async { await c.auth.signOut(); if (mounted) changeMode(_Mode.login); }), child: const Text('Abmelden')),
         ] else ...[
           Text(label, style: Theme.of(context).textTheme.titleLarge),
@@ -213,7 +201,7 @@ class _AccountScreenState extends State<AccountScreen> with WidgetsBindingObserv
         ],
         if (busy) const LinearProgressIndicator(),
         if (message != null) Padding(padding: const EdgeInsets.only(top: 16), child: Text(message!)),
-        TextButton(onPressed: busy ? null : widget.onClose ?? () => Navigator.pop(context), child: const Text('Zurück zu meinen Schulheften')),
+        if (!widget.root) TextButton(onPressed: busy ? null : widget.onClose ?? () => Navigator.pop(context), child: const Text('Zurück zu meinen Schulheften')),
       ])));
     }),
   );

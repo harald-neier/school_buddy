@@ -1,0 +1,15 @@
+# Roadmap
+- 0.5.0 Admin und serverseitige Zugriffssperre; lokale Schulhefte vorübergehend deaktiviert, keine Datenlöschung.
+- 0.5.1 Schulen, Klassen, Schuljahre
+- 0.5.2 QR-Einladungen und Mitgliedschaften
+- 0.5.3 Offline-Berechtigungen und Zugriffsschutz
+- 0.6.0 Fächer und Wochenplan
+- 0.6.1 Automatische Hefte und Tagesübersicht
+- 0.6.2 Offene Mitschriften und Keine Mitschrift
+- 0.7.0 Cloud-Synchronisierung
+- 0.8.0 Dokumentenscanner
+- 0.8.1 Seitenbearbeitung
+- 0.9.0 Freigaben
+- 0.9.1 Anfragen und Übernahme
+- 0.9.2 Praxistests
+- 1.0.0 Produktivbetrieb
