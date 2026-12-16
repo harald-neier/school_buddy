@@ -71,3 +71,6 @@ Vor dem Deployment `supabase/migrations/202612160002_organization.sql` einmalig 
 
 ### 0.5.2
 Migration `202612160003_memberships.sql` ausführen. In Schulen & Klassen auf eine Klasse tippen, um Einladungen und Mitglieder zu verwalten. QR-Scanner auf unterstützten Plattformen, manuelle Eingabe überall. Schulheftzugriff bleibt bis 0.5.3 gesperrt. QR-Code ist ein vertraulicher, wiederverwendbarer Einladungsschlüssel. Widerruf verhindert neue Beitritte, entfernt keine Mitglieder.
+
+### 0.5.3
+Run migration `202612160004_notebook_access.sql`. Local notebooks use a separate database per authenticated user; legacy unassigned local data is not imported. Offline access uses a 24-hour local lease, renewed by successful RPC checks. It is not cryptographically tamper-resistant; device storage is not encrypted by this release. Session checks run every 30 seconds while notebooks are open and on resume. Cloud synchronization is not implemented. Admin storage diagnostics remain allowed; notebooks require membership even for admins. Run `test_access.ps1` with project URL and publishable key to repeat selected negative API checks.

@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../storage/storage_screen.dart';
 import 'organization_screen.dart';
 import 'membership_screen.dart';
+import '../notebooks/notebook_access.dart';
 
 class AccessPanel extends StatefulWidget {
   const AccessPanel({super.key, required this.client});
@@ -15,7 +16,7 @@ class _AccessPanelState extends State<AccessPanel> {
   void refresh() => setState(() => status = widget.client.rpc('sb_access_status'));
   @override
   Widget build(BuildContext context) => FutureBuilder<dynamic>(future: status, builder: (context, snapshot) {
-    if (snapshot.hasError) return TextButton(onPressed: refresh, child: const Text('Berechtigung konnte nicht geprüft werden – erneut versuchen'));
+    if (snapshot.hasError) return Column(children: [NotebookAccess(client: widget.client), TextButton(onPressed: refresh, child: const Text('Berechtigung erneut prüfen'))]);
     if (!snapshot.hasData) return const LinearProgressIndicator();
     final data = snapshot.data;
     if (data is! Map) return const Text('Berechtigung unbekannt.');
@@ -29,6 +30,8 @@ class _AccessPanelState extends State<AccessPanel> {
         }, child: const Text('Administration')),
         OutlinedButton(onPressed: () => Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) => StorageScreen(client: widget.client))), child: const Text('Cloud-Bildspeicher testen')),
       ] else MyClasses(client: widget.client, key: ValueKey(status)),
+      if (data['blocked'] != true) NotebookAccess(client: widget.client),
+      if (data['blocked'] == true) NotebookAccess(client: widget.client, denied: true),
       TextButton(onPressed: refresh, child: const Text('Berechtigung aktualisieren')),
     ]);
   });

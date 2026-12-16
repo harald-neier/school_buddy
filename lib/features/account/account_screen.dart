@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../admin/admin_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -182,7 +183,7 @@ class _AccountScreenState extends State<AccountScreen> with WidgetsBindingObserv
         if (signedIn) ...[
           Text('Angemeldet als ${user.email ?? "Benutzer"}', textAlign: TextAlign.center),
           AccessPanel(client: c, key: ValueKey(user.id)),
-          OutlinedButton(onPressed: busy ? null : () => perform(() async { await c.auth.signOut(); if (mounted) changeMode(_Mode.login); }), child: const Text('Abmelden')),
+          OutlinedButton(onPressed: busy ? null : () => perform(() async { await (await SharedPreferences.getInstance()).remove('notebook_lease_${user.id}'); await c.auth.signOut(); if (mounted) changeMode(_Mode.login); }), child: const Text('Abmelden')),
         ] else ...[
           Text(mode == _Mode.login ? 'Willkommen zurück!' : label, style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 12),

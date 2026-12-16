@@ -20,14 +20,15 @@ class NotePage {
 }
 
 class SchoolStore {
-  SchoolStore() : _db = _SchoolDatabase(driftDatabase(
-    name: 'school_buddy',
+  SchoolStore({String? owner}) : _db = _SchoolDatabase(driftDatabase(
+    name: owner == null ? 'school_buddy' : 'school_buddy_$owner',
     web: DriftWebOptions(
       sqlite3Wasm: Uri.base.resolve('sqlite3.wasm'),
       driftWorker: Uri.base.resolve('drift_worker.js'),
     ),
   ));
   final _SchoolDatabase _db;
+  Future<void> close() => _db.close();
   final _uuid = const Uuid();
   Future<void> open() async {
     await _db.customSelect('SELECT 1').get();

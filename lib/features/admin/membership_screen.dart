@@ -72,7 +72,7 @@ class _MyClassesState extends State<MyClasses>{
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[const SizedBox(height:16),Text(groups.isEmpty?'Deine Klasse wartet auf dich':'Meine Klassen',textAlign:TextAlign.center,style:Theme.of(context).textTheme.titleLarge),const SizedBox(height:12),
       if(groups.isEmpty)const Text('Scanne den QR-Code deiner Klasse oder gib den Einladungscode ein.',textAlign:TextAlign.center),
       for(final g in groups) ListTile(leading:const Icon(Icons.groups),title:Text('${g['name']}'),subtitle:Text('${g['school']} · ${g['year']}')),
-      if(groups.isNotEmpty)const Text('Die Schulheftfunktionen werden in der nächsten Version freigeschaltet.'),const SizedBox(height:12),
+      const SizedBox(height:12),
       if(kIsWeb || defaultTargetPlatform==TargetPlatform.android || defaultTargetPlatform==TargetPlatform.iOS || defaultTargetPlatform==TargetPlatform.macOS) FilledButton.icon(onPressed:busy?null:() async {final result=await Navigator.push<String>(context,MaterialPageRoute(builder:(_)=>const _ScanScreen()));if(result!=null&&mounted)await join(result);},icon:const Icon(Icons.qr_code_scanner),label:const Text('QR-Code scannen')),
       OutlinedButton(onPressed:busy?null:manual,child:const Text('Einladungscode eingeben')),const SizedBox(height:12),
     ]);
