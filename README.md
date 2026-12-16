@@ -55,3 +55,13 @@ Keine Freigaben oder automatische Synchronisierung in dieser Version.
 
 ## 0.4.0 – Cloud storage diagnostic
 The existing private notebook-pages bucket and owner-prefix policy from the initial migration are reused. Account > Cloud-Bildspeicher testen selects a test image, compresses it to JPEG (long edge max 2400 px, quality 90), uploads it under the authenticated user's test prefix, downloads and compares bytes, and removes it explicitly. No notebook metadata is uploaded. Delete test objects before leaving; interrupted sessions may leave test objects in Storage. No automatic synchronization or persistent retry queue yet. The progress indicator is indeterminate. Check bucket and policies using supabase/tests/storage_check.sql; cross-account access must be tested separately via Storage API.
+
+## 0.4.1 – Intelligente Bildkomprimierung
+Geeignete JPEG-Originale (max. 2400 px, normale EXIF-Ausrichtung, max. 20 MB)
+bleiben unverändert, wenn die Neukodierung keinen Größenvorteil bringt.
+Andere Formate und gedrehte oder zu große Bilder werden wie bisher als JPEG
+aufbereitet. Dabei kann die Datei größer werden. Die Testansicht zeigt die
+prozentuale Größenänderung. Keine Änderungen an Supabase oder Synchronisierung.
+
+## 0.4.2 – Adaptive Bildaufbereitung
+Kleine JPEG/PNG/WebP-Originale bis 512 KiB ohne EXIF-Korrektur bleiben unverändert, auch oberhalb von 2400 Pixeln. Größere Bilder werden bei Bedarf verkleinert und als JPEG mit 90/85/80 Prozent kodiert. Geeignete kleinere Originale bleiben erhalten. Dateiendung und MIME folgen dem Ergebnis. Diagnose zeigt Format, Auflösung und EXIF-Ausrichtung.
