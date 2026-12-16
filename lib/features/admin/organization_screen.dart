@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'membership_screen.dart';
 
 class OrganizationScreen extends StatefulWidget {
   const OrganizationScreen({super.key, required this.client});
@@ -63,7 +64,7 @@ class _OrganizationScreenState extends State<OrganizationScreen> {
         OutlinedButton.icon(onPressed:busy?null:()=>year(s),icon:const Icon(Icons.add),label:const Text('Schuljahr anlegen')),
         for(final y in years.where((y)=>y['school_id']==s['id'])) ExpansionTile(key:ValueKey(y['id']),initiallyExpanded:true,title:Text(y['name'] as String),children:[
           Wrap(spacing:8,children:[TextButton(onPressed:busy?null:()=>year(s,y),child:const Text('Schuljahr bearbeiten')),TextButton(onPressed:busy?null:()=>group(s,years.where((a)=>a['school_id']==s['id']).toList(),y),child:const Text('+ Klasse / Gruppe'))]),
-          for(final c in classes.where((c)=>c['year_id']==y['id'])) ListTile(leading:Icon(c['archived']==true?Icons.archive:Icons.group),title:Text(c['name'] as String),subtitle:Text('${c['kind']=='class'?'Schulklasse':'Unterrichtsgruppe'}${c['archived']==true?' · Archiviert':''}'),trailing:IconButton(tooltip:'Bearbeiten / übernehmen',onPressed:busy?null:()=>group(s,years.where((a)=>a['school_id']==s['id']).toList(),y,c),icon:const Icon(Icons.edit))),
+          for(final c in classes.where((c)=>c['year_id']==y['id'])) ListTile(leading:Icon(c['archived']==true?Icons.archive:Icons.group),title:Text(c['name'] as String),subtitle:Text('${c['kind']=='class'?'Schulklasse':'Unterrichtsgruppe'}${c['archived']==true?' · Archiviert':''}'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute<void>(builder:(_)=>MembershipScreen(client:widget.client,group:c))),trailing:IconButton(tooltip:'Bearbeiten / übernehmen',onPressed:busy?null:()=>group(s,years.where((a)=>a['school_id']==s['id']).toList(),y,c),icon:const Icon(Icons.edit))),
         ]),
       ]))),
     ])));

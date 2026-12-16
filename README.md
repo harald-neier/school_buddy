@@ -68,3 +68,6 @@ Kleine JPEG/PNG/WebP-Originale bis 512 KiB ohne EXIF-Korrektur bleiben unveränd
 
 ### 0.5.1
 Vor dem Deployment `supabase/migrations/202612160002_organization.sql` einmalig im SQL Editor ausführen. Schulen, Schuljahre und Klassen werden ausschließlich über geschützte Admin-RPCs verwaltet. Klassenwechsel ins nächste Schuljahr erfolgt über Bearbeiten (Name und Schuljahr ändern); ID bleibt erhalten. Archivierung statt Löschung. Mitgliedschaften und QR-Codes folgen in 0.5.2; bestehende Zugriffssperren bleiben unverändert.
+
+### 0.5.2
+Migration `202612160003_memberships.sql` ausführen. In Schulen & Klassen auf eine Klasse tippen, um Einladungen und Mitglieder zu verwalten. QR-Scanner auf unterstützten Plattformen, manuelle Eingabe überall. Schulheftzugriff bleibt bis 0.5.3 gesperrt. QR-Code ist ein vertraulicher, wiederverwendbarer Einladungsschlüssel. Widerruf verhindert neue Beitritte, entfernt keine Mitglieder.

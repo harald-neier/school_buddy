@@ -1,0 +1,82 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+class MembershipScreen extends StatefulWidget {
+  const MembershipScreen({super.key, required this.client, required this.group});
+  final SupabaseClient client;
+  final Map group;
+  @override
+  State<MembershipScreen> createState()=>_MembershipScreenState();
+}
+class _MembershipScreenState extends State<MembershipScreen> {
+  late Future<dynamic> data=load();
+  bool busy=false;
+  Future<dynamic> load()=>widget.client.rpc('sb_admin_members',params:{'target':widget.group['id']});
+  Future<void> change(String rpc,Map<String,dynamic> args) async {
+    if(busy)return;
+    setState(()=>busy=true);
+    try { await widget.client.rpc(rpc,params:{'target':widget.group['id'],...args}); if(mounted)setState(()=>data=load()); }
+    catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Änderung fehlgeschlagen: $e')));}
+    finally{if(mounted)setState(()=>busy=false);}
+  }
+  @override
+  Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:Text('${widget.group['name']} – Mitglieder')),body:FutureBuilder<dynamic>(future:data,builder:(context,s){
+    if(s.hasError)return Center(child:TextButton(onPressed:()=>setState(()=>data=load()),child:const Text('Erneut versuchen')));
+    if(!s.hasData)return const Center(child:CircularProgressIndicator());
+    final info=s.data as Map; final code=info['code'] as String?; final members=info['members'] as List;
+    return Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:600),child:ListView(padding:const EdgeInsets.all(24),children:[
+      Text('Klasseneinladung',style:Theme.of(context).textTheme.headlineSmall),const SizedBox(height:12),
+      if(code!=null && widget.group['archived']!=true)...[
+        Center(child:QrImageView(data:code,size:240,backgroundColor:Colors.white)),const SizedBox(height:12),SelectableText(code,textAlign:TextAlign.center),
+        TextButton(onPressed:()=>Clipboard.setData(ClipboardData(text:code)),child:const Text('Code kopieren')),
+      ],
+      if(widget.group['archived']!=true) FilledButton(onPressed:busy?null:()=>change('sb_admin_invite',{'enabled':true}),child:Text(code==null?'QR-Code erzeugen':'QR-Code ersetzen')),
+      if(code!=null) OutlinedButton(onPressed:busy?null:()=>change('sb_admin_invite',{'enabled':false}),child:const Text('Einladung widerrufen')),
+      const Text('Wer den gültigen Code besitzt, kann direkt beitreten. Bestehende Mitglieder bleiben beim Widerruf erhalten.'),const SizedBox(height:24),
+      Text('Mitglieder (${members.length})',style:Theme.of(context).textTheme.titleLarge),
+      for(final m in members) ListTile(title:Text('${m['email']??m['id']}'),trailing:IconButton(tooltip:'Mitglied entfernen',icon:const Icon(Icons.person_remove),onPressed:busy?null:() async {
+        final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Mitglied entfernen?'),content:const Text('Mit einem weiterhin gültigen Einladungscode ist ein erneuter Beitritt möglich.'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Abbrechen')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Entfernen'))]));
+        if(yes==true && mounted)await change('sb_admin_remove_member',{'member':m['id']});
+      })),
+    ])));
+  }));
+}
+class MyClasses extends StatefulWidget {
+  const MyClasses({super.key,required this.client});
+  final SupabaseClient client;
+  @override
+  State<MyClasses> createState()=>_MyClassesState();
+}
+class _MyClassesState extends State<MyClasses>{
+  late Future<dynamic> data=widget.client.rpc('sb_my_classes');
+  bool busy=false;
+  Future<void> join(String raw) async {
+    final code=raw.trim();
+    if(!RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(code)){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Ungültiger Einladungscode.')));return;}
+    if(busy)return;setState(()=>busy=true);
+    try{await widget.client.rpc('sb_join_class',params:{'invitation':code});if(mounted)setState(()=>data=widget.client.rpc('sb_my_classes'));}
+    catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Beitritt fehlgeschlagen. Prüfe den Einladungscode und deine Berechtigung.')));}
+    finally{if(mounted)setState(()=>busy=false);}
+  }
+  Future<void> manual() async {
+    String value='';final result=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Einladungscode'),content:TextField(autocorrect:false,onChanged:(v)=>value=v,decoration:const InputDecoration(labelText:'Code')),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Abbrechen')),FilledButton(onPressed:()=>Navigator.pop(ctx,value),child:const Text('Beitreten'))]));if(result!=null&&mounted)await join(result);
+  }
+  @override
+  Widget build(BuildContext context)=>FutureBuilder<dynamic>(future:data,builder:(context,s){
+    if(s.hasError)return TextButton(onPressed:()=>setState(()=>data=widget.client.rpc('sb_my_classes')),child:const Text('Klassen erneut laden'));
+    if(!s.hasData)return const LinearProgressIndicator();final groups=s.data as List;
+    return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[const SizedBox(height:16),Text(groups.isEmpty?'Deine Klasse wartet auf dich':'Meine Klassen',textAlign:TextAlign.center,style:Theme.of(context).textTheme.titleLarge),const SizedBox(height:12),
+      if(groups.isEmpty)const Text('Scanne den QR-Code deiner Klasse oder gib den Einladungscode ein.',textAlign:TextAlign.center),
+      for(final g in groups) ListTile(leading:const Icon(Icons.groups),title:Text('${g['name']}'),subtitle:Text('${g['school']} · ${g['year']}')),
+      if(groups.isNotEmpty)const Text('Die Schulheftfunktionen werden in der nächsten Version freigeschaltet.'),const SizedBox(height:12),
+      if(kIsWeb || defaultTargetPlatform==TargetPlatform.android || defaultTargetPlatform==TargetPlatform.iOS || defaultTargetPlatform==TargetPlatform.macOS) FilledButton.icon(onPressed:busy?null:() async {final result=await Navigator.push<String>(context,MaterialPageRoute(builder:(_)=>const _ScanScreen()));if(result!=null&&mounted)await join(result);},icon:const Icon(Icons.qr_code_scanner),label:const Text('QR-Code scannen')),
+      OutlinedButton(onPressed:busy?null:manual,child:const Text('Einladungscode eingeben')),const SizedBox(height:12),
+    ]);
+  });
+}
+class _ScanScreen extends StatefulWidget{const _ScanScreen();@override State<_ScanScreen> createState()=>_ScanScreenState();}
+class _ScanScreenState extends State<_ScanScreen>{bool done=false;@override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('QR-Code scannen')),body:MobileScanner(onDetect:(capture){if(done)return;for(final b in capture.barcodes){final value=b.rawValue;if(value!=null){done=true;Navigator.pop(context,value);break;}}}));}

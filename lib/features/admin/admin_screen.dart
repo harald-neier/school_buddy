@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../storage/storage_screen.dart';
 import 'organization_screen.dart';
+import 'membership_screen.dart';
 
 class AccessPanel extends StatefulWidget {
   const AccessPanel({super.key, required this.client});
@@ -27,7 +28,7 @@ class _AccessPanelState extends State<AccessPanel> {
           if (mounted) refresh();
         }, child: const Text('Administration')),
         OutlinedButton(onPressed: () => Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) => StorageScreen(client: widget.client))), child: const Text('Cloud-Bildspeicher testen')),
-      ] else const _AccessNotice(icon: Icons.groups, title: 'Deine Klasse wartet auf dich', detail: 'Du bist angemeldet, aber noch keiner Klasse zugeordnet. Der Beitritt per Einladungs-QR-Code folgt in Version 0.5.2.'),
+      ] else MyClasses(client: widget.client, key: ValueKey(status)),
       TextButton(onPressed: refresh, child: const Text('Berechtigung aktualisieren')),
     ]);
   });
@@ -63,7 +64,7 @@ class _AdminScreenState extends State<AdminScreen> {
       final user = list[index] as Map;
       final admin = user['admin'] == true;
       final blocked = user['blocked'] == true;
-      return ListTile(title: Text('${user['email'] ?? user['id']}'), subtitle: Text('${admin ? 'Administrator' : blocked ? 'Gesperrt' : 'Ohne Klasse'}\nRegistriert: ${user['created_at']}'), trailing: admin ? null : TextButton(onPressed: busy ? null : () => block(user), child: Text(blocked ? 'Entsperren' : 'Sperren')));
+      return ListTile(title: Text('${user['email'] ?? user['id']}'), subtitle: Text('${admin ? 'Administrator' : blocked ? 'Gesperrt' : (user['class_count'] ?? 0) == 0 ? 'Ohne Klasse' : '${user['class_count']} Klasse(n)'}\nRegistriert: ${user['created_at']}'), trailing: admin ? null : TextButton(onPressed: busy ? null : () => block(user), child: Text(blocked ? 'Entsperren' : 'Sperren')));
     });
   }));
 }
