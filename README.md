@@ -89,3 +89,8 @@ Keine SQL-Migration. Admin-Klassenbeitritt, automatische Aktualisierung der Zugr
 - Berechtigungsprüfung vor Menü-, Heft-, Mitschrift- und Seiten-Navigation; zusätzlich bei Verbindungsänderung.
 - Migration `supabase/migrations/202612170001_user_profiles.sql` vor Deployment ausführen.
 - Neue Flutter-Abhängigkeiten: `flutter pub get` aktualisiert pubspec.lock. Build und Plattformtests erforderlich.
+
+### 0.5.7
+- Benutzerverwaltung: Abstände, gegliederte Details, lokale Datumsformatierung und Bestätigung vor Sperrung.
+- Klasseneinladungen: lokaler QR-Bildimport über Dateiauswahl und zxing2.
+- Keine SQL-Migration.

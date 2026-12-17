@@ -169,10 +169,19 @@ class _AdminScreenState extends State<AdminScreen> {
       const SizedBox(height: 16), Text('Benutzerverwaltung', style: Theme.of(context).textTheme.headlineSmall),
       Wrap(spacing: 8, runSpacing: 8, children: [for (final item in [('Gesamt', all.length), ('Aktiv', all.where((u)=>u['blocked']!=true).length), ('Admins', all.where((u)=>u['admin']==true).length), ('Gesperrt', all.where((u)=>u['blocked']==true).length)]) Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(children: [Text('${item.$2}', style: Theme.of(context).textTheme.headlineSmall), Text(item.$1)])))]),
       const SizedBox(height: 12), TextField(onChanged: (v)=>setState(()=>query=v), decoration: const InputDecoration(prefixIcon: Icon(Icons.search), labelText: 'Benutzer suchen')),
-      Wrap(spacing: 8, children: [for(final f in [('all','Alle'),('active','Aktiv'),('blocked','Gesperrt'),('admin','Admins')]) ChoiceChip(label: Text(f.$2), selected: filter==f.$1, onSelected: (_)=>setState(()=>filter=f.$1))]),
+      const SizedBox(height: 16),
+      Wrap(spacing: 8, runSpacing: 8, children: [for(final f in [('all','Alle'),('active','Aktiv'),('blocked','Gesperrt'),('admin','Admins')]) ChoiceChip(label: Text(f.$2), selected: filter==f.$1, onSelected: (_)=>setState(()=>filter=f.$1))]),
+      const SizedBox(height: 16),
       for(final u in list) Card(child: ListTile(leading: const CircleAvatar(child: Icon(Icons.person)), title: Text('${u['display_name'] ?? u['email']}'), subtitle: Text('${u['admin']==true?'Administrator':u['blocked']==true?'Gesperrt':'Aktiv'} · ${u['class_count'] ?? 0} Klassen'), trailing: const Icon(Icons.chevron_right), onTap: () async {
-        final change = await showDialog<bool>(context: context, builder: (ctx)=>AlertDialog(title: Text('${u['display_name'] ?? u['email']}'), content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [Text('${u['email']}'), Text('Registriert: ${u['created_at']}'), Text('Letzte Anmeldung: ${u['last_sign_in_at'] ?? '–'}'), for(final c in (u['classes'] as List? ?? [])) Text('${c['school']} · ${c['name']}') ])), actions: [TextButton(onPressed: ()=>Navigator.pop(ctx,false), child: const Text('Schließen')), if(u['admin']!=true) FilledButton(onPressed: busy?null:()=>Navigator.pop(ctx,true), child: Text(u['blocked']==true?'Entsperren':'Sperren'))]));
-        if(change==true && mounted) await block(u);
+        final change = await showDialog<bool>(context: context, builder: (ctx) => _UserDetails(user: u, busy: busy));
+        if (change != true || !mounted) return;
+        final blocked = u['blocked'] == true;
+        final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+          title: Text(blocked ? 'Benutzer entsperren?' : 'Benutzer sperren?'),
+          content: Text(blocked ? 'Der Benutzer erhält wieder Zugang entsprechend seiner Klassenzugehörigkeiten.' : 'Der Benutzer verliert seine Zugangsberechtigung. Offline-Berechtigungen können erst bei der nächsten Online-Prüfung widerrufen werden.'),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Abbrechen')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(blocked ? 'Entsperren' : 'Sperren'))],
+        ));
+        if (confirmed == true && mounted) await block(u);
       })),
       if(list.isEmpty) const Text('Keine passenden Benutzer.'),
     ]);
@@ -239,4 +248,38 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     Text(widget.client.auth.currentUser?.email ?? ''), const SizedBox(height: 12),
     FilledButton(onPressed: saving ? null : save, child: const Text('Speichern')),
   ])));
+}
+
+
+class _UserDetails extends StatelessWidget {
+  const _UserDetails({required this.user, required this.busy});
+  final Map user;
+  final bool busy;
+  String formatDate(dynamic value) {
+    final date = DateTime.tryParse(value?.toString() ?? '')?.toLocal();
+    if (date == null) return '–';
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(date.day)}.${two(date.month)}.${date.year}, ${two(date.hour)}:${two(date.minute)} Uhr';
+  }
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final name = (user['display_name'] ?? user['email'] ?? 'Benutzer').toString();
+    final blocked = user['blocked'] == true;
+    final classes = user['classes'] as List? ?? [];
+    return AlertDialog(
+      title: Row(children: [CircleAvatar(radius: 26, child: Text(name.trim().isEmpty ? '?' : name.trim().substring(0, 1).toUpperCase())), const SizedBox(width: 12), Expanded(child: Text(name))]),
+      content: SizedBox(width: 420, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('${user['email'] ?? '–'}'), const SizedBox(height: 8),
+        Wrap(spacing: 8, runSpacing: 8, children: [Chip(avatar: Icon(blocked ? Icons.block : Icons.check_circle_outline, size: 18), label: Text(blocked ? 'Gesperrt' : 'Aktiv')), if (user['admin'] == true) const Chip(label: Text('Administrator'))]),
+        const Divider(height: 32), Text('Kontoinformationen', style: theme.textTheme.titleMedium), const SizedBox(height: 8),
+        ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.calendar_today), title: const Text('Registriert seit'), subtitle: Text(formatDate(user['created_at']))),
+        ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.access_time), title: const Text('Letzte Anmeldung'), subtitle: Text(formatDate(user['last_sign_in_at']))),
+        const Divider(height: 32), Text('Klassenzugehörigkeiten (${classes.length})', style: theme.textTheme.titleMedium), const SizedBox(height: 8),
+        if (classes.isEmpty) const Text('Keine Klasse zugeordnet.'),
+        for (final c in classes) Card(child: ListTile(leading: const Icon(Icons.school), title: Text('${c['name']}'), subtitle: Text('${c['school']}'))),
+      ]))),
+      actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Schließen')), if (user['admin'] != true) OutlinedButton(onPressed: busy ? null : () => Navigator.pop(context, true), style: blocked ? null : OutlinedButton.styleFrom(foregroundColor: theme.colorScheme.error), child: Text(blocked ? 'Entsperren' : 'Benutzer sperren'))],
+    );
+  }
 }
