@@ -7,7 +7,8 @@ import 'screens.dart';
 
 // Local lease is a convenience gate, not tamper-proof DRM.
 class NotebookAccess extends StatefulWidget {
-  const NotebookAccess({super.key, required this.client, this.denied = false});
+  const NotebookAccess({super.key, required this.client, this.denied = false, this.onClosed});
+  final VoidCallback? onClosed;
   final SupabaseClient client;
   final bool denied;
   @override
@@ -34,7 +35,7 @@ class _NotebookAccessState extends State<NotebookAccess> {
         await store.open();
         if (!mounted) return;
         await Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) => _NotebookSession(client: widget.client, owner: user.id, prefs: prefs, store: store)));
-      } finally { await store.close(); }
+      } finally { await store.close(); if (mounted) widget.onClosed?.call(); }
     } catch (_) {
       if (mounted) setState(() => message = 'Schulhefte konnten nicht geöffnet werden.');
     } finally { if (mounted) setState(() => busy = false); }

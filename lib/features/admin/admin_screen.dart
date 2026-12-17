@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../storage/storage_screen.dart';
@@ -11,30 +13,70 @@ class AccessPanel extends StatefulWidget {
   @override
   State<AccessPanel> createState() => _AccessPanelState();
 }
-class _AccessPanelState extends State<AccessPanel> {
-  late Future<dynamic> status = widget.client.rpc('sb_access_status');
-  void refresh() => setState(() => status = widget.client.rpc('sb_access_status'));
+class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
+  Timer? timer;
+  Map? data;
+  bool checking = false, loaded = false, offline = false, allowed = false;
+  int revision = 0;
   @override
-  Widget build(BuildContext context) => FutureBuilder<dynamic>(future: status, builder: (context, snapshot) {
-    if (snapshot.hasError) return Column(children: [NotebookAccess(client: widget.client), TextButton(onPressed: refresh, child: const Text('Berechtigung erneut prüfen'))]);
-    if (!snapshot.hasData) return const LinearProgressIndicator();
-    final data = snapshot.data;
-    if (data is! Map) return const Text('Berechtigung unbekannt.');
-    return Column(children: [
-      if (data['blocked'] == true) const _AccessNotice(icon: Icons.lock_outline, title: 'Dein Konto ist gesperrt', detail: 'Bitte wende dich an deine School-Buddy-Administration, wenn du Fragen zur Freischaltung hast.')
-      else if (data['admin'] == true) ...[
-        const _AccessNotice(icon: Icons.admin_panel_settings, title: 'Administration', detail: 'Verwalte deine Schulorganisation und Benutzer.'),
-        FilledButton(onPressed: () async {
-          await Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) => AdminScreen(client: widget.client)));
-          if (mounted) refresh();
-        }, child: const Text('Administration')),
-        OutlinedButton(onPressed: () => Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) => StorageScreen(client: widget.client))), child: const Text('Cloud-Bildspeicher testen')),
-      ] else MyClasses(client: widget.client, key: ValueKey(status)),
-      if (data['blocked'] != true) NotebookAccess(client: widget.client),
-      if (data['blocked'] == true) NotebookAccess(client: widget.client, denied: true),
-      TextButton(onPressed: refresh, child: const Text('Berechtigung aktualisieren')),
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    refresh();
+    timer = Timer.periodic(const Duration(seconds: 30), (_) => refresh());
+  }
+  Future<void> refresh({bool reloadClasses = false}) async {
+    if (checking) return;
+    checking = true;
+    final owner = widget.client.auth.currentUser?.id;
+    try {
+      if (owner == null) return;
+      final prefs = await SharedPreferences.getInstance();
+      final result = await widget.client.rpc('sb_access_status').timeout(const Duration(seconds: 8));
+      if (!mounted || widget.client.auth.currentUser?.id != owner) return;
+      if (result is! Map) throw StateError('Invalid access status');
+      final blocked = result['blocked'] == true;
+      final canOpen = !blocked && await checkNotebookAccess(widget.client, owner, prefs);
+      if (blocked) await prefs.remove('notebook_lease_$owner');
+      if (!mounted || widget.client.auth.currentUser?.id != owner) return;
+      setState(() {
+        if (reloadClasses || offline || allowed != canOpen || data?['blocked'] != result['blocked']) revision++;
+        data = result; allowed = canOpen; loaded = true; offline = false;
+      });
+    } catch (_) {
+      if (owner == null) return;
+      final prefs = await SharedPreferences.getInstance();
+      final canOpen = data?['blocked'] != true && await checkNotebookAccess(widget.client, owner, prefs);
+      if (mounted && widget.client.auth.currentUser?.id == owner) setState(() { loaded = true; offline = true; allowed = canOpen; });
+    } finally { checking = false; }
+  }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) { if (state == AppLifecycleState.resumed) refresh(reloadClasses: true); }
+  @override
+  void dispose() { timer?.cancel(); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
+  @override
+  Widget build(BuildContext context) {
+    if (!loaded) return const LinearProgressIndicator();
+    final blocked = data?['blocked'] == true;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (blocked) const _AccessNotice(icon: Icons.lock_outline, title: 'Dein Konto ist gesperrt', detail: 'Bitte wende dich an deine School-Buddy-Administration.')
+      else if (offline) const Text('Offline – Berechtigung wird bei bestehender Verbindung erneut geprüft.', textAlign: TextAlign.center)
+      else ...[
+        if (data?['admin'] == true) ...[
+          const _AccessNotice(icon: Icons.admin_panel_settings, title: 'Administration', detail: 'Verwalte deine Schulorganisation und Benutzer.'),
+          FilledButton(onPressed: () async {
+            await Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) => AdminScreen(client: widget.client)));
+            if (mounted) refresh(reloadClasses: true);
+          }, child: const Text('Administration')),
+          OutlinedButton(onPressed: () => Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) => StorageScreen(client: widget.client))), child: const Text('Cloud-Bildspeicher testen')),
+          const Divider(),
+        ],
+        MyClasses(client: widget.client, key: ValueKey(revision), onJoined: () => refresh()),
+      ],
+      if (!blocked && allowed) NotebookAccess(client: widget.client, onClosed: () => refresh(reloadClasses: true)),
+      TextButton(onPressed: () => refresh(reloadClasses: true), child: const Text('Berechtigung aktualisieren')),
     ]);
-  });
+  }
 }
 class AdminScreen extends StatefulWidget {
   const AdminScreen({super.key, required this.client});

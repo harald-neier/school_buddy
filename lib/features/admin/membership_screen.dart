@@ -46,7 +46,8 @@ class _MembershipScreenState extends State<MembershipScreen> {
   }));
 }
 class MyClasses extends StatefulWidget {
-  const MyClasses({super.key,required this.client});
+  const MyClasses({super.key,required this.client, this.onJoined});
+  final VoidCallback? onJoined;
   final SupabaseClient client;
   @override
   State<MyClasses> createState()=>_MyClassesState();
@@ -58,7 +59,7 @@ class _MyClassesState extends State<MyClasses>{
     final code=raw.trim();
     if(!RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(code)){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Ungültiger Einladungscode.')));return;}
     if(busy)return;setState(()=>busy=true);
-    try{await widget.client.rpc('sb_join_class',params:{'invitation':code});if(mounted)setState(()=>data=widget.client.rpc('sb_my_classes'));}
+    try{await widget.client.rpc('sb_join_class',params:{'invitation':code});if(mounted){setState(()=>data=widget.client.rpc('sb_my_classes'));widget.onJoined?.call();}}
     catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Beitritt fehlgeschlagen. Prüfe den Einladungscode und deine Berechtigung.')));}
     finally{if(mounted)setState(()=>busy=false);}
   }

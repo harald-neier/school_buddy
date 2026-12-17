@@ -164,7 +164,7 @@ class _AccountScreenState extends State<AccountScreen> with WidgetsBindingObserv
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('School Buddy')),
-    body: FutureBuilder<Supabase>(future: connection, builder: (context, snapshot) {
+    body: SafeArea(top: false, child: FutureBuilder<Supabase>(future: connection, builder: (context, snapshot) {
       if (snapshot.hasError) return Center(child: TextButton(onPressed: () => setState(() => connection = connect()), child: const Text('Cloud nicht verfügbar – erneut versuchen')));
       if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
       final c = snapshot.data!.client;
@@ -214,6 +214,6 @@ class _AccountScreenState extends State<AccountScreen> with WidgetsBindingObserv
         if (!widget.root) TextButton(onPressed: busy ? null : widget.onClose ?? () => Navigator.pop(context), child: const Text('Zurück zu meinen Schulheften')),
         ]))),
       ]))));
-    }),
+    })),
   );
 }

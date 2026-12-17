@@ -40,6 +40,32 @@ void error(BuildContext context, Object e) =>
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text('Fehler: $e')));
 
+IconData subjectIcon(String name) {
+  final n = name.toLowerCase();
+  if (n.contains('mathe')) return Icons.calculate_outlined;
+  if (n.contains('englisch') || n.contains('italienisch') || n.contains('französisch')) return Icons.translate;
+  if (n.contains('bio')) return Icons.eco_outlined;
+  if (n.contains('physik') || n.contains('chemie')) return Icons.science_outlined;
+  if (n.contains('geo')) return Icons.public;
+  if (n.contains('geschichte')) return Icons.history_edu;
+  return Icons.menu_book_rounded;
+}
+
+class EmptyNotes extends StatelessWidget {
+  const EmptyNotes({super.key, required this.icon, required this.title, required this.detail});
+  final IconData icon;
+  final String title, detail;
+  @override
+  Widget build(BuildContext context) => Center(child: Padding(
+    padding: const EdgeInsets.all(28),
+    child: Column(mainAxisSize: MainAxisSize.min, children: [
+      CircleAvatar(radius: 42, backgroundColor: Theme.of(context).colorScheme.primaryContainer, child: Icon(icon, size: 40)),
+      const SizedBox(height: 20), Text(title, textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleLarge),
+      const SizedBox(height: 8), Text(detail, textAlign: TextAlign.center),
+    ]),
+  ));
+}
+
 class NotebookScreen extends StatefulWidget {
   const NotebookScreen({super.key, required this.store});
   final SchoolStore store;
@@ -99,15 +125,15 @@ class _NotebookScreenState extends State<NotebookScreen> {
             ),
             if (items.isEmpty)
               const Expanded(
-                child: Center(child: Text('Lege dein erstes Schulheft an.')),
+                child: EmptyNotes(icon: Icons.auto_stories, title: 'Platz für deine Ideen!', detail: 'Lege mit „Neues Heft“ dein erstes Schulheft an.'),
               )
             else
               Expanded(
                 child: GridView.builder(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 90),
                   gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 210,
-                    mainAxisExtent: 180,
+                    maxCrossAxisExtent: 250,
+                    mainAxisExtent: 210,
                     crossAxisSpacing: 12,
                     mainAxisSpacing: 12,
                   ),
@@ -117,18 +143,21 @@ class _NotebookScreenState extends State<NotebookScreen> {
                     return Card(
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
-                        onTap: () => Navigator.push(
+                        onTap: () async { await Navigator.push(
                           context,
                           MaterialPageRoute<void>(
                             builder: (_) =>
                                 EntryScreen(store: widget.store, notebook: n),
                           ),
-                        ),
-                        child: Column(
+                        ); if (mounted) refresh(); },
+                        child: Container(
+                          decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(n.color), Color.lerp(Color(n.color), Colors.black, .25)!])),
+                          child: Column(
                           children: [
                             Align(
                               alignment: Alignment.topRight,
                               child: PopupMenuButton<String>(
+                                iconColor: Colors.white,
                                 onSelected: (v) async {
                                   if (v == 'edit') {
                                     await edit(n);
@@ -158,9 +187,9 @@ class _NotebookScreenState extends State<NotebookScreen> {
                               ),
                             ),
                             Icon(
-                              Icons.menu_book_rounded,
-                              size: 64,
-                              color: Color(n.color),
+                              subjectIcon(n.name),
+                              size: 48,
+                              color: Colors.white,
                             ),
                             Padding(
                               padding: const EdgeInsets.all(8),
@@ -170,12 +199,14 @@ class _NotebookScreenState extends State<NotebookScreen> {
                                 overflow: TextOverflow.ellipsis,
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
+                                  fontWeight: FontWeight.bold, color: Colors.white, fontSize: 17,
                                 ),
                               ),
                             ),
+                            const Spacer(),
+                            FutureBuilder<List<NoteEntry>>(future: widget.store.entries(n.id), builder: (context, snapshot) => Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(snapshot.hasData ? '${snapshot.data!.length} Mitschriften' : 'Schulheft', style: const TextStyle(color: Colors.white)))),
                           ],
-                        ),
+                        )),
                       ),
                     );
                   },
@@ -291,14 +322,17 @@ class _EntryScreenState extends State<EntryScreen> {
         if (s.hasError) return Center(child: Text('${s.error}'));
         if (!s.hasData) return const Center(child: CircularProgressIndicator());
         if (s.data!.isEmpty) {
-          return const Center(child: Text('Noch keine Mitschriften.'));
+          return const EmptyNotes(icon: Icons.edit_note, title: 'Dein Heft ist bereit!', detail: 'Erstelle deine erste Mitschrift mit dem Plus-Button.');
         }
         return ListView(
-          padding: const EdgeInsets.only(bottom: 90),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
           children: [
+            Container(padding: const EdgeInsets.all(20), decoration: BoxDecoration(color: Color(widget.notebook.color), borderRadius: BorderRadius.circular(20)), child: Row(children: [Icon(subjectIcon(widget.notebook.name), color: Colors.white, size: 36), const SizedBox(width: 16), Expanded(child: Text('${s.data!.length} Mitschriften', style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)))])),
+            const SizedBox(height: 12),
             for (final e in s.data!)
-              ListTile(
-                leading: const Icon(Icons.description_outlined),
+              Card(child: ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                leading: CircleAvatar(backgroundColor: Color(widget.notebook.color), child: const Icon(Icons.description_outlined, color: Colors.white)),
                 title: Text(e.title),
                 subtitle: Text(e.date),
                 onTap: () => Navigator.push(
@@ -329,7 +363,7 @@ class _EntryScreenState extends State<EntryScreen> {
                     }
                   },
                 ),
-              ),
+              )),
           ],
         );
       },
@@ -523,11 +557,10 @@ class _PageScreenState extends State<PageScreen> {
         }
         final pages = s.data!;
         if (pages.isEmpty) {
-          return const Center(
-            child: Text('Fotografiere oder importiere deine erste Seite.'),
-          );
+          return const EmptyNotes(icon: Icons.document_scanner_outlined, title: 'Deine erste Seite', detail: 'Fotografiere oder importiere deine Mitschrift.');
         }
         return ReorderableListView.builder(
+          padding: const EdgeInsets.all(16),
           itemCount: pages.length,
           onReorderItem: (a, b) async {
             final reordered = [...pages];
@@ -544,14 +577,16 @@ class _PageScreenState extends State<PageScreen> {
             return Padding(
               key: ValueKey(p.id),
               padding: const EdgeInsets.only(bottom: 8),
-              child: ListTile(
-                leading: Image.memory(
+              child: Card(child: ListTile(
+                contentPadding: const EdgeInsets.all(12),
+                leading: ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.memory(
                   p.bytes,
-                  width: 56,
-                  height: 72,
+                  width: 76,
+                  height: 96,
                   fit: BoxFit.cover,
-                  cacheWidth: 160,
-                ),
+                  cacheWidth: 240,
+                )),
+                minTileHeight: 104,
                 title: Text('Seite ${i + 1}'),
                 onTap: () => Navigator.push(
                   context,
@@ -576,7 +611,7 @@ class _PageScreenState extends State<PageScreen> {
                     },
                   ),
                 ),
-              ),
+              )),
             );
           },
         );

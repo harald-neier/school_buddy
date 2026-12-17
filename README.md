@@ -74,3 +74,6 @@ Migration `202612160003_memberships.sql` ausführen. In Schulen & Klassen auf ei
 
 ### 0.5.3
 Run migration `202612160004_notebook_access.sql`. Local notebooks use a separate database per authenticated user; legacy unassigned local data is not imported. Offline access uses a 24-hour local lease, renewed by successful RPC checks. It is not cryptographically tamper-resistant; device storage is not encrypted by this release. Session checks run every 30 seconds while notebooks are open and on resume. Cloud synchronization is not implemented. Admin storage diagnostics remain allowed; notebooks require membership even for admins. Run `test_access.ps1` with project URL and publishable key to repeat selected negative API checks.
+
+### 0.5.4
+Keine SQL-Migration. Admin-Klassenbeitritt, automatische Aktualisierung der Zugriffsansicht, SafeArea und farbige Schulhefte.

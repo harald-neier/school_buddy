@@ -3,6 +3,7 @@
 - 0.5.1 Schulen, Klassen, Schuljahre und überarbeitete Einstiegsseiten
 - 0.5.2 QR-Einladungen und Mitgliedschaften
 - 0.5.3 Offline-Berechtigungen und Zugriffsschutz
+- 0.5.4 GUI-Korrekturen und Schulheftdesign
 - 0.6.0 Fächer und Wochenplan
 - 0.6.1 Automatische Hefte und Tagesübersicht
 - 0.6.2 Offene Mitschriften und Keine Mitschrift
