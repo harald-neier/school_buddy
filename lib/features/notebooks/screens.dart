@@ -67,7 +67,8 @@ class EmptyNotes extends StatelessWidget {
 }
 
 class NotebookScreen extends StatefulWidget {
-  const NotebookScreen({super.key, required this.store});
+  final Future<bool> Function()? verify;
+  const NotebookScreen({super.key, this.verify, required this.store});
   final SchoolStore store;
   @override
   State<NotebookScreen> createState() => _NotebookScreenState();
@@ -92,16 +93,7 @@ class _NotebookScreenState extends State<NotebookScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('School Buddy'),
-      actions: [
-        IconButton(
-          tooltip: 'Zurück zum Konto',
-          icon: const Icon(Icons.account_circle_outlined),
-          onPressed: () => Navigator.pop(context),
-        ),
-      ],
-    ),
+    appBar: AppBar(title: const Text('Schulhefte'), automaticallyImplyLeading: false),
     floatingActionButton: FloatingActionButton.extended(
       onPressed: () => edit(),
       icon: const Icon(Icons.add),
@@ -143,11 +135,11 @@ class _NotebookScreenState extends State<NotebookScreen> {
                     return Card(
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
-                        onTap: () async { await Navigator.push(
+                        onTap: () async { if (widget.verify != null && !await widget.verify!()) return; if (!mounted) return; await Navigator.push(
                           context,
                           MaterialPageRoute<void>(
                             builder: (_) =>
-                                EntryScreen(store: widget.store, notebook: n),
+                                EntryScreen(store: widget.store, notebook: n, verify: widget.verify),
                           ),
                         ); if (mounted) refresh(); },
                         child: Container(
@@ -278,7 +270,8 @@ class _NotebookDialogState extends State<NotebookDialog> {
 }
 
 class EntryScreen extends StatefulWidget {
-  const EntryScreen({super.key, required this.store, required this.notebook});
+  final Future<bool> Function()? verify;
+  const EntryScreen({super.key, this.verify, required this.store, required this.notebook});
   final SchoolStore store;
   final Notebook notebook;
   @override
@@ -335,12 +328,12 @@ class _EntryScreenState extends State<EntryScreen> {
                 leading: CircleAvatar(backgroundColor: Color(widget.notebook.color), child: const Icon(Icons.description_outlined, color: Colors.white)),
                 title: Text(e.title),
                 subtitle: Text(e.date),
-                onTap: () => Navigator.push(
+                onTap: () async { if (widget.verify != null && !await widget.verify!()) return; if (!mounted) return; await Navigator.push(
                   context,
                   MaterialPageRoute<void>(
-                    builder: (_) => PageScreen(store: widget.store, entry: e),
+                    builder: (_) => PageScreen(store: widget.store, entry: e, verify: widget.verify),
                   ),
-                ),
+                ); },
                 trailing: PopupMenuButton<String>(
                   itemBuilder: (_) => const [
                     PopupMenuItem(value: 'edit', child: Text('Bearbeiten')),
@@ -433,7 +426,8 @@ class _EntryDialogState extends State<EntryDialog> {
 }
 
 class PageScreen extends StatefulWidget {
-  const PageScreen({super.key, required this.store, required this.entry});
+  final Future<bool> Function()? verify;
+  const PageScreen({super.key, this.verify, required this.store, required this.entry});
   final SchoolStore store;
   final NoteEntry entry;
   @override
@@ -559,60 +553,27 @@ class _PageScreenState extends State<PageScreen> {
         if (pages.isEmpty) {
           return const EmptyNotes(icon: Icons.document_scanner_outlined, title: 'Deine erste Seite', detail: 'Fotografiere oder importiere deine Mitschrift.');
         }
-        return ReorderableListView.builder(
-          padding: const EdgeInsets.all(16),
+        Future<void> move(int from, int to) async {
+          final reordered = [...pages];
+          reordered.insert(to, reordered.removeAt(from));
+          try { await widget.store.reorder(reordered); if (mounted) refresh(); }
+          catch (e) { if (mounted) error(context, e); }
+        }
+        return GridView.builder(
+          padding: const EdgeInsets.all(12),
+          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 300, mainAxisExtent: 280, crossAxisSpacing: 12, mainAxisSpacing: 12),
           itemCount: pages.length,
-          onReorderItem: (a, b) async {
-            final reordered = [...pages];
-            reordered.insert(b, reordered.removeAt(a));
-            try {
-              await widget.store.reorder(reordered);
-              if (mounted) refresh();
-            } catch (e) {
-              if (mounted) error(this.context, e);
-            }
-          },
           itemBuilder: (c, i) {
             final p = pages[i];
-            return Padding(
-              key: ValueKey(p.id),
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Card(child: ListTile(
-                contentPadding: const EdgeInsets.all(12),
-                leading: ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.memory(
-                  p.bytes,
-                  width: 76,
-                  height: 96,
-                  fit: BoxFit.cover,
-                  cacheWidth: 240,
-                )),
-                minTileHeight: 104,
-                title: Text('Seite ${i + 1}'),
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => Reader(pages: pages, start: i),
-                  ),
-                ),
-                trailing: Padding(
-                  padding: const EdgeInsets.only(right: 28),
-                  child: IconButton(
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: () async {
-                      if (await confirm(context, 'Diese Seite löschen?') &&
-                          context.mounted) {
-                        try {
-                          await widget.store.deletePage(p.id);
-                          if (mounted) refresh();
-                        } catch (e) {
-                          if (mounted) error(this.context, e);
-                        }
-                      }
-                    },
-                  ),
-                ),
-              )),
-            );
+            return Card(clipBehavior: Clip.antiAlias, child: Column(children: [
+              Expanded(child: InkWell(onTap: () async { if (widget.verify != null && !await widget.verify!()) return; if (!mounted) return; await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => Reader(pages: pages, start: i))); }, child: SizedBox.expand(child: Image.memory(p.bytes, fit: BoxFit.contain, cacheWidth: 700)))),
+              Text('Seite ${i + 1}'),
+              Wrap(alignment: WrapAlignment.center, children: [
+                IconButton(tooltip: 'Nach vorne', onPressed: i == 0 ? null : () => move(i, i - 1), icon: const Icon(Icons.arrow_back)),
+                IconButton(tooltip: 'Nach hinten', onPressed: i == pages.length - 1 ? null : () => move(i, i + 1), icon: const Icon(Icons.arrow_forward)),
+                IconButton(tooltip: 'Löschen', icon: const Icon(Icons.delete_outline), onPressed: () async { if (await confirm(context, 'Diese Seite löschen?') && mounted) { try { await widget.store.deletePage(p.id); if (mounted) refresh(); } catch (e) { if (mounted) error(context, e); } } }),
+              ]),
+            ]));
           },
         );
       },

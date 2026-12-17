@@ -77,3 +77,15 @@ Run migration `202612160004_notebook_access.sql`. Local notebooks use a separate
 
 ### 0.5.4
 Keine SQL-Migration. Admin-Klassenbeitritt, automatische Aktualisierung der Zugriffsansicht, SafeArea und farbige Schulhefte.
+
+### 0.5.5
+- Separate login and persistent responsive navigation.
+- Central access status and larger document previews with move buttons.
+
+### 0.5.6
+- Einstellungen mit Anzeigenamen in Supabase Auth user_metadata (keine Rollen darin speichern).
+- Admin-Benutzerkarten, Suche, Filter und Detaildialog; Schulorganisation als hierarchisches Raster.
+- QR-PNG teilen; separater Download im Browser und auf Desktop.
+- Berechtigungsprüfung vor Menü-, Heft-, Mitschrift- und Seiten-Navigation; zusätzlich bei Verbindungsänderung.
+- Migration `supabase/migrations/202612170001_user_profiles.sql` vor Deployment ausführen.
+- Neue Flutter-Abhängigkeiten: `flutter pub get` aktualisiert pubspec.lock. Build und Plattformtests erforderlich.

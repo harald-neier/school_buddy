@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -6,27 +7,63 @@ import '../storage/storage_screen.dart';
 import 'organization_screen.dart';
 import 'membership_screen.dart';
 import '../notebooks/notebook_access.dart';
+import '../notebooks/screens.dart';
+import '../../core/store.dart';
 
 class AccessPanel extends StatefulWidget {
-  const AccessPanel({super.key, required this.client});
+  const AccessPanel({super.key, required this.client, this.onSignOut});
+  final VoidCallback? onSignOut;
   final SupabaseClient client;
   @override
   State<AccessPanel> createState() => _AccessPanelState();
 }
 class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
   Timer? timer;
+  StreamSubscription<List<ConnectivityResult>>? connectivity;
   Map? data;
   bool checking = false, loaded = false, offline = false, allowed = false;
   int revision = 0;
+  String selected = 'notebooks';
+  GlobalKey<NavigatorState> contentKey = GlobalKey<NavigatorState>();
+  Future<void>? pendingCheck;
+  bool navigating = false;
+  Future<bool> verifyNavigation() async {
+    await refresh();
+    return mounted && allowed && data?['blocked'] != true;
+  }
+  Future<void> select(String value) async {
+    if (navigating) return;
+    navigating = true;
+    try {
+      await refresh(reloadClasses: value == 'classes');
+      if (!mounted || data?['blocked'] == true) return;
+      if (value == 'notebooks' && !allowed) value = 'classes';
+      if (value == 'admin' && (offline || data?['admin'] != true)) return;
+      if (value == 'classes' && offline) return;
+      changeSelection(value);
+    } finally { navigating = false; }
+  }
+  void changeSelection(String value) {
+    if (selected == value) { contentKey.currentState?.popUntil((r) => r.isFirst); return; }
+    setState(() { selected = value; contentKey = GlobalKey<NavigatorState>(); });
+  }
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     refresh();
+    connectivity = Connectivity().onConnectivityChanged.listen((results) { if (mounted && results.any((r) => r != ConnectivityResult.none)) refresh(); }, onError: (Object _) {});
     timer = Timer.periodic(const Duration(seconds: 30), (_) => refresh());
   }
   Future<void> refresh({bool reloadClasses = false}) async {
-    if (checking) return;
+    final existing = pendingCheck;
+    if (existing != null) { await existing; if (!reloadClasses || !mounted) return; }
+    if (pendingCheck != null) { await pendingCheck; return; }
+    final work = _refresh(reloadClasses: reloadClasses);
+    pendingCheck = work;
+    try { await work; } finally { if (identical(pendingCheck, work)) pendingCheck = null; }
+  }
+  Future<void> _refresh({bool reloadClasses = false}) async {
     checking = true;
     final owner = widget.client.auth.currentUser?.id;
     try {
@@ -41,42 +78,63 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
       if (!mounted || widget.client.auth.currentUser?.id != owner) return;
       setState(() {
         if (reloadClasses || offline || allowed != canOpen || data?['blocked'] != result['blocked']) revision++;
+        if (allowed != canOpen || (offline && selected != 'notebooks') || data?['blocked'] != result['blocked'] || data?['admin'] != result['admin'] || (reloadClasses && (selected != 'notebooks' || !canOpen))) contentKey = GlobalKey<NavigatorState>();
         data = result; allowed = canOpen; loaded = true; offline = false;
       });
+    } on PostgrestException {
+      if (owner != null) await (await SharedPreferences.getInstance()).remove('notebook_lease_$owner');
+      if (mounted) setState(() { allowed = false; loaded = true; offline = true; contentKey = GlobalKey<NavigatorState>(); });
+    } on AuthException {
+      if (owner != null) await (await SharedPreferences.getInstance()).remove('notebook_lease_$owner');
+      if (mounted) setState(() { allowed = false; loaded = true; offline = true; contentKey = GlobalKey<NavigatorState>(); });
     } catch (_) {
       if (owner == null) return;
       final prefs = await SharedPreferences.getInstance();
       final canOpen = data?['blocked'] != true && await checkNotebookAccess(widget.client, owner, prefs);
-      if (mounted && widget.client.auth.currentUser?.id == owner) setState(() { loaded = true; offline = true; allowed = canOpen; });
+      if (mounted && widget.client.auth.currentUser?.id == owner) setState(() { if (allowed != canOpen || (!offline && selected != 'notebooks')) contentKey = GlobalKey<NavigatorState>(); loaded = true; offline = true; allowed = canOpen; });
     } finally { checking = false; }
   }
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) { if (state == AppLifecycleState.resumed) refresh(reloadClasses: true); }
   @override
-  void dispose() { timer?.cancel(); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
+  void dispose() { timer?.cancel(); connectivity?.cancel(); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
   @override
   Widget build(BuildContext context) {
-    if (!loaded) return const LinearProgressIndicator();
+    if (!loaded) return const Center(child: CircularProgressIndicator());
     final blocked = data?['blocked'] == true;
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (blocked) const _AccessNotice(icon: Icons.lock_outline, title: 'Dein Konto ist gesperrt', detail: 'Bitte wende dich an deine School-Buddy-Administration.')
-      else if (offline) const Text('Offline – Berechtigung wird bei bestehender Verbindung erneut geprüft.', textAlign: TextAlign.center)
-      else ...[
-        if (data?['admin'] == true) ...[
-          const _AccessNotice(icon: Icons.admin_panel_settings, title: 'Administration', detail: 'Verwalte deine Schulorganisation und Benutzer.'),
-          FilledButton(onPressed: () async {
-            await Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) => AdminScreen(client: widget.client)));
-            if (mounted) refresh(reloadClasses: true);
-          }, child: const Text('Administration')),
-          OutlinedButton(onPressed: () => Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) => StorageScreen(client: widget.client))), child: const Text('Cloud-Bildspeicher testen')),
-          const Divider(),
-        ],
-        MyClasses(client: widget.client, key: ValueKey(revision), onJoined: () => refresh()),
-      ],
-      if (!blocked && allowed) NotebookAccess(client: widget.client, onClosed: () => refresh(reloadClasses: true)),
-      TextButton(onPressed: () => refresh(reloadClasses: true), child: const Text('Berechtigung aktualisieren')),
-    ]);
+    final admin = !blocked && !offline && data?['admin'] == true;
+    final destination = blocked ? 'blocked' : selected == 'notebooks' && !allowed ? 'classes' : selected == 'admin' && !admin ? 'classes' : selected;
+    final entries = <(String, IconData, String)>[
+      if (!blocked && allowed) ('notebooks', Icons.menu_book, 'Meine Schulhefte'),
+      if (!blocked && !offline) ('classes', Icons.groups, 'Meine Klassen'),
+      if (admin) ('admin', Icons.admin_panel_settings, 'Administration'),
+      ('account', Icons.settings_outlined, 'Einstellungen'),
+    ];
+    Widget page() {
+      if (blocked) return const Scaffold(body: Center(child: _AccessNotice(icon: Icons.lock_outline, title: 'Dein Konto ist gesperrt', detail: 'Bitte wende dich an deine School-Buddy-Administration.')));
+      if (destination == 'notebooks' && allowed) return _LocalNotebooks(client: widget.client, verify: verifyNavigation);
+      if (destination == 'admin' && admin) return AdminScreen(client: widget.client);
+      if (destination == 'account') return Scaffold(appBar: AppBar(title: const Text('Einstellungen')), body: ListView(padding: const EdgeInsets.all(24), children: [_ProfileEditor(client: widget.client, onSaved: () => setState(() {})), if (admin) OutlinedButton(onPressed: () => contentKey.currentState?.push(MaterialPageRoute<void>(builder: (_) => StorageScreen(client: widget.client))), child: const Text('Cloud-Bildspeicher testen'))]));
+      return Scaffold(appBar: AppBar(title: const Text('Meine Klassen')), body: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 650), child: ListView(padding: const EdgeInsets.all(24), children: [if (!offline) MyClasses(client: widget.client, key: ValueKey(revision), onJoined: () => refresh(reloadClasses: true)), if (!allowed) Text(offline ? 'Offline – bitte online prüfen.' : 'Für Schulhefte benötigst du eine aktive Klassenzugehörigkeit.'), if (!allowed || offline) TextButton(onPressed: () => refresh(reloadClasses: true), child: const Text('Berechtigung aktualisieren'))]))));
+    }
+    return LayoutBuilder(builder: (context, constraints) {
+      final wide = constraints.maxWidth >= 800;
+      return Row(children: [
+        SizedBox(width: wide ? 232 : 64, child: ColoredBox(color: Theme.of(context).colorScheme.surfaceContainer, child: Column(children: [
+          Padding(padding: const EdgeInsets.symmetric(vertical: 16), child: Image.asset('assets/school_buddy.png', width: 40, height: 40)),
+          if (wide) const Text('School Buddy', style: TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 12),
+          Expanded(child: ListView(children: [for (final e in entries) if (wide) ListTile(selected: destination == e.$1, leading: Icon(e.$2), title: Text(e.$3), onTap: () => select(e.$1)) else Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: IconButton(tooltip: e.$3, isSelected: destination == e.$1, selectedIcon: Icon(e.$2, color: Theme.of(context).colorScheme.primary), icon: Icon(e.$2), onPressed: () => select(e.$1)))])),
+          if (wide) Padding(padding: const EdgeInsets.all(12), child: Text(displayName(widget.client.auth.currentUser), overflow: TextOverflow.ellipsis)),
+          IconButton(tooltip: 'Berechtigung aktualisieren', onPressed: () => refresh(reloadClasses: true), icon: const Icon(Icons.refresh)),
+          IconButton(tooltip: 'Abmelden', onPressed: widget.onSignOut, icon: const Icon(Icons.logout)),
+          const SizedBox(height: 8),
+        ]))),
+        Expanded(child: KeyedSubtree(key: ValueKey('$destination/$blocked'), child: Navigator(key: contentKey, onGenerateRoute: (_) => MaterialPageRoute<void>(builder: (_) => page())))),
+      ]);
+    });
   }
+
 }
 class AdminScreen extends StatefulWidget {
   const AdminScreen({super.key, required this.client});
@@ -87,6 +145,7 @@ class AdminScreen extends StatefulWidget {
 class _AdminScreenState extends State<AdminScreen> {
   late Future<dynamic> users = widget.client.rpc('sb_admin_users');
   bool busy = false;
+  String query = '', filter = 'all';
   void refresh() => setState(() => users = widget.client.rpc('sb_admin_users'));
   Future<void> block(Map user) async {
     final value = user['blocked'] != true;
@@ -102,15 +161,21 @@ class _AdminScreenState extends State<AdminScreen> {
   Widget build(BuildContext context) => Scaffold(appBar: AppBar(title: const Text('Administration'), actions: [IconButton(onPressed: busy ? null : refresh, icon: const Icon(Icons.refresh))]), body: FutureBuilder<dynamic>(future: users, builder: (context, snapshot) {
     if (snapshot.hasError) return const Center(child: Text('Benutzerliste nicht verfügbar.'));
     if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
-    final list = snapshot.data as List;
-    return ListView.builder(padding: const EdgeInsets.all(16), itemCount: list.length + 1, itemBuilder: (context, index) {
-      if (index == 0) return Card(child: ListTile(leading: const Icon(Icons.school), title: const Text("Schulen & Klassen"), subtitle: const Text("Schuljahre und Unterrichtsgruppen verwalten"), trailing: const Icon(Icons.chevron_right), onTap: () => Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) => OrganizationScreen(client: widget.client)))));
-      index--;
-      final user = list[index] as Map;
-      final admin = user['admin'] == true;
-      final blocked = user['blocked'] == true;
-      return ListTile(title: Text('${user['email'] ?? user['id']}'), subtitle: Text('${admin ? 'Administrator' : blocked ? 'Gesperrt' : (user['class_count'] ?? 0) == 0 ? 'Ohne Klasse' : '${user['class_count']} Klasse(n)'}\nRegistriert: ${user['created_at']}'), trailing: admin ? null : TextButton(onPressed: busy ? null : () => block(user), child: Text(blocked ? 'Entsperren' : 'Sperren')));
-    });
+    final all = (snapshot.data as List).cast<Map>();
+    final list = all.where((u) => ('${u['display_name']} ${u['email']}').toLowerCase().contains(query.toLowerCase()) && (filter == 'all' || (filter == 'blocked' ? u['blocked'] == true : filter == 'admin' ? u['admin'] == true : u['blocked'] != true))).toList();
+    list.sort((a,b) => '${a['display_name'] ?? a['email']}'.toLowerCase().compareTo('${b['display_name'] ?? b['email']}'.toLowerCase()));
+    return ListView(padding: const EdgeInsets.all(16), children: [
+      Card(child: ListTile(leading: const Icon(Icons.school), title: const Text('Schulen & Klassen'), trailing: const Icon(Icons.chevron_right), onTap: () => Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) => OrganizationScreen(client: widget.client))))),
+      const SizedBox(height: 16), Text('Benutzerverwaltung', style: Theme.of(context).textTheme.headlineSmall),
+      Wrap(spacing: 8, runSpacing: 8, children: [for (final item in [('Gesamt', all.length), ('Aktiv', all.where((u)=>u['blocked']!=true).length), ('Admins', all.where((u)=>u['admin']==true).length), ('Gesperrt', all.where((u)=>u['blocked']==true).length)]) Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(children: [Text('${item.$2}', style: Theme.of(context).textTheme.headlineSmall), Text(item.$1)])))]),
+      const SizedBox(height: 12), TextField(onChanged: (v)=>setState(()=>query=v), decoration: const InputDecoration(prefixIcon: Icon(Icons.search), labelText: 'Benutzer suchen')),
+      Wrap(spacing: 8, children: [for(final f in [('all','Alle'),('active','Aktiv'),('blocked','Gesperrt'),('admin','Admins')]) ChoiceChip(label: Text(f.$2), selected: filter==f.$1, onSelected: (_)=>setState(()=>filter=f.$1))]),
+      for(final u in list) Card(child: ListTile(leading: const CircleAvatar(child: Icon(Icons.person)), title: Text('${u['display_name'] ?? u['email']}'), subtitle: Text('${u['admin']==true?'Administrator':u['blocked']==true?'Gesperrt':'Aktiv'} · ${u['class_count'] ?? 0} Klassen'), trailing: const Icon(Icons.chevron_right), onTap: () async {
+        final change = await showDialog<bool>(context: context, builder: (ctx)=>AlertDialog(title: Text('${u['display_name'] ?? u['email']}'), content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [Text('${u['email']}'), Text('Registriert: ${u['created_at']}'), Text('Letzte Anmeldung: ${u['last_sign_in_at'] ?? '–'}'), for(final c in (u['classes'] as List? ?? [])) Text('${c['school']} · ${c['name']}') ])), actions: [TextButton(onPressed: ()=>Navigator.pop(ctx,false), child: const Text('Schließen')), if(u['admin']!=true) FilledButton(onPressed: busy?null:()=>Navigator.pop(ctx,true), child: Text(u['blocked']==true?'Entsperren':'Sperren'))]));
+        if(change==true && mounted) await block(u);
+      })),
+      if(list.isEmpty) const Text('Keine passenden Benutzer.'),
+    ]);
   }));
 }
 
@@ -124,4 +189,54 @@ class _AccessNotice extends StatelessWidget {
     const SizedBox(height: 16), Text(title, textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleLarge),
     const SizedBox(height: 8), Text(detail, textAlign: TextAlign.center),
   ]));
+}
+
+class _LocalNotebooks extends StatefulWidget {
+  const _LocalNotebooks({required this.client, required this.verify});
+  final Future<bool> Function() verify;
+  final SupabaseClient client;
+  @override State<_LocalNotebooks> createState() => _LocalNotebooksState();
+}
+class _LocalNotebooksState extends State<_LocalNotebooks> {
+  late final SchoolStore store = SchoolStore(owner: widget.client.auth.currentUser!.id);
+  late final Future<void> ready = store.open();
+  @override void initState() { super.initState(); ready; }
+  @override void dispose() { ready.then((_) => store.close()).catchError((Object _) {}); super.dispose(); }
+  @override Widget build(BuildContext context) => FutureBuilder<void>(future: ready, builder: (context, snapshot) {
+    if (snapshot.hasError) return const Center(child: Text('Schulhefte konnten nicht geöffnet werden.'));
+    if (snapshot.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
+    return NotebookScreen(store: store, verify: widget.verify);
+  });
+}
+
+String displayName(User? user) {
+  final name = user?.userMetadata?['display_name'];
+  return name is String && name.trim().isNotEmpty ? name : 'Benutzer';
+}
+class _ProfileEditor extends StatefulWidget {
+  const _ProfileEditor({required this.client, required this.onSaved});
+  final SupabaseClient client;
+  final VoidCallback onSaved;
+  @override State<_ProfileEditor> createState() => _ProfileEditorState();
+}
+class _ProfileEditorState extends State<_ProfileEditor> {
+  late final controller = TextEditingController(text: widget.client.auth.currentUser?.userMetadata?['display_name']?.toString() ?? '');
+  bool saving = false;
+  @override void dispose() { controller.dispose(); super.dispose(); }
+  Future<void> save() async {
+    final name = controller.text.trim();
+    if (name.isEmpty || name.length > 80) return;
+    setState(() => saving = true);
+    try {
+      await widget.client.auth.updateUser(UserAttributes(data: {'display_name': name}));
+      if (mounted) { widget.onSaved(); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Anzeigename gespeichert.'))); }
+    } catch (_) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Speichern fehlgeschlagen. Bitte online erneut versuchen.'))); }
+    finally { if (mounted) setState(() => saving = false); }
+  }
+  @override Widget build(BuildContext context) => Card(child: Padding(padding: const EdgeInsets.all(20), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    Text('Persönliches Profil', style: Theme.of(context).textTheme.titleLarge), const SizedBox(height: 16),
+    TextField(controller: controller, maxLength: 80, decoration: const InputDecoration(labelText: 'Anzeigename')),
+    Text(widget.client.auth.currentUser?.email ?? ''), const SizedBox(height: 12),
+    FilledButton(onPressed: saving ? null : save, child: const Text('Speichern')),
+  ])));
 }

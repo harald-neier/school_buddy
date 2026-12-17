@@ -11,6 +11,7 @@ class OrganizationScreen extends StatefulWidget {
 class _OrganizationScreenState extends State<OrganizationScreen> {
   late Future<dynamic> data = widget.client.rpc('sb_admin_org');
   bool busy = false;
+  String? schoolId, yearId;
   void refresh() => setState(() => data = widget.client.rpc('sb_admin_org'));
   Future<void> save(String rpc, Map<String,dynamic> params) async {
     if (busy) return;
@@ -53,20 +54,25 @@ class _OrganizationScreenState extends State<OrganizationScreen> {
     final schools=(org['schools'] as List).cast<Map>();
     final years=(org['years'] as List).cast<Map>();
     final classes=(org['classes'] as List).cast<Map>();
-    return Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:850),child:ListView(padding:const EdgeInsets.all(20),children:[
-      Text('Deine Schulorganisation',style:Theme.of(context).textTheme.headlineSmall),
-      const Text('Schulen, Schuljahre und Lerngruppen an einem Ort.'),
-      const SizedBox(height:16),FilledButton.icon(onPressed:busy?null:()=>school(),icon:const Icon(Icons.add),label:const Text('Schule anlegen')),
-      if(busy) const LinearProgressIndicator(),
-      if(schools.isEmpty) const Padding(padding:EdgeInsets.all(24),child:Text('Lege deine erste Schule an.')),
-      for(final s in schools) Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-        ListTile(leading:const Icon(Icons.school),title:Text(s['name'] as String),trailing:IconButton(tooltip:'Schule bearbeiten',onPressed:busy?null:()=>school(s),icon:const Icon(Icons.edit))),
-        OutlinedButton.icon(onPressed:busy?null:()=>year(s),icon:const Icon(Icons.add),label:const Text('Schuljahr anlegen')),
-        for(final y in years.where((y)=>y['school_id']==s['id'])) ExpansionTile(key:ValueKey(y['id']),initiallyExpanded:true,title:Text(y['name'] as String),children:[
-          Wrap(spacing:8,children:[TextButton(onPressed:busy?null:()=>year(s,y),child:const Text('Schuljahr bearbeiten')),TextButton(onPressed:busy?null:()=>group(s,years.where((a)=>a['school_id']==s['id']).toList(),y),child:const Text('+ Klasse / Gruppe'))]),
-          for(final c in classes.where((c)=>c['year_id']==y['id'])) ListTile(leading:Icon(c['archived']==true?Icons.archive:Icons.group),title:Text(c['name'] as String),subtitle:Text('${c['kind']=='class'?'Schulklasse':'Unterrichtsgruppe'}${c['archived']==true?' · Archiviert':''}'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute<void>(builder:(_)=>MembershipScreen(client:widget.client,group:c))),trailing:IconButton(tooltip:'Bearbeiten / übernehmen',onPressed:busy?null:()=>group(s,years.where((a)=>a['school_id']==s['id']).toList(),y,c),icon:const Icon(Icons.edit))),
-        ]),
-      ]))),
-    ])));
+    final selectedSchools=schools.where((s)=>s['id']==schoolId).toList();
+    final selectedSchool=selectedSchools.isEmpty?null:selectedSchools.first;
+    final schoolYears=years.where((y)=>y['school_id']==schoolId).toList();
+    final selectedYears=schoolYears.where((y)=>y['id']==yearId).toList();
+    final selectedYear=selectedYears.isEmpty?null:selectedYears.first;
+    Widget tile(String title,String detail,IconData icon,VoidCallback tap,VoidCallback edit) => Card(child: InkWell(onTap:tap,child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Row(children:[Icon(icon,size:30,color:Theme.of(context).colorScheme.primary),const Spacer(),IconButton(onPressed:busy?null:edit,icon:const Icon(Icons.edit_outlined))]),const Spacer(),Text(title,maxLines:2,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.titleMedium),Text(detail,maxLines:2,overflow:TextOverflow.ellipsis)]))));
+    final tiles=<Widget>[
+      if(selectedSchool==null) for(final s in schools) tile('${s['name']}', '${years.where((y)=>y['school_id']==s['id']).length} Schuljahre', Icons.school, ()=>setState((){schoolId=s['id'] as String;yearId=null;}), ()=>school(s)),
+      if(selectedSchool!=null && selectedYear==null) for(final y in schoolYears) tile('${y['name']}', '${classes.where((c)=>c['year_id']==y['id']).length} Klassen / Gruppen', Icons.calendar_today, ()=>setState(()=>yearId=y['id'] as String), ()=>year(selectedSchool,y)),
+      if(selectedSchool!=null && selectedYear!=null) for(final c in classes.where((c)=>c['year_id']==yearId)) tile('${c['name']}', c['archived']==true?'Archiviert':c['kind']=='class'?'Schulklasse':'Unterrichtsgruppe', Icons.groups, ()=>Navigator.push<void>(context,MaterialPageRoute<void>(builder:(_)=>MembershipScreen(client:widget.client,group:{...c,'school_name':selectedSchool['name'],'year_name':selectedYear['name']}))), ()=>group(selectedSchool,schoolYears,selectedYear,c)),
+    ];
+    return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        if(selectedSchool!=null) TextButton.icon(onPressed:()=>setState((){if(selectedYear!=null){yearId=null;}else{schoolId=null;yearId=null;}}),icon:const Icon(Icons.arrow_back),label:Text(selectedYear!=null?'Schuljahre':'Alle Schulen')),
+        Text(selectedSchool==null?'Schulen':selectedYear==null?'${selectedSchool['name']}':'${selectedSchool['name']} · ${selectedYear['name']}',style:Theme.of(context).textTheme.titleLarge),const SizedBox(height:12),
+        FilledButton.icon(onPressed:busy?null:()=>selectedSchool==null?school():selectedYear==null?year(selectedSchool):group(selectedSchool,schoolYears,selectedYear),icon:const Icon(Icons.add),label:Text(selectedSchool==null?'Neue Schule':selectedYear==null?'Neues Schuljahr':'Neue Klasse / Gruppe')),
+        if(busy) const LinearProgressIndicator(),
+      ])),
+      Expanded(child:GridView.extent(maxCrossAxisExtent:260,mainAxisExtent:160,padding:const EdgeInsets.all(12),crossAxisSpacing:8,mainAxisSpacing:8,children:tiles)),
+    ]);
   }));
 }

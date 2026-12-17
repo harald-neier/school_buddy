@@ -163,8 +163,7 @@ class _AccountScreenState extends State<AccountScreen> with WidgetsBindingObserv
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('School Buddy')),
-    body: SafeArea(top: false, child: FutureBuilder<Supabase>(future: connection, builder: (context, snapshot) {
+    body: SafeArea( child: FutureBuilder<Supabase>(future: connection, builder: (context, snapshot) {
       if (snapshot.hasError) return Center(child: TextButton(onPressed: () => setState(() => connection = connect()), child: const Text('Cloud nicht verfügbar – erneut versuchen')));
       if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
       final c = snapshot.data!.client;
@@ -173,6 +172,7 @@ class _AccountScreenState extends State<AccountScreen> with WidgetsBindingObserv
       final otp = mode == _Mode.confirm || mode == _Mode.recoveryCode;
       final signedIn = user != null && !recovery;
       final label = switch (mode) { _Mode.login => 'Anmelden', _Mode.signup => 'Konto erstellen', _Mode.confirm => 'E-Mail bestätigen', _Mode.recovery => 'E-Mail senden', _Mode.recoveryCode => 'Code bestätigen', _Mode.newPassword => 'Neues Passwort speichern' };
+      if (signedIn) return AccessPanel(client: c, key: ValueKey(user.id), onSignOut: () => perform(() async { await (await SharedPreferences.getInstance()).remove('notebook_lease_${user.id}'); await c.auth.signOut(); if (mounted) changeMode(_Mode.login); }));
       return Container(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Theme.of(context).colorScheme.primaryContainer, Theme.of(context).colorScheme.surface])), child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 480), child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(24), children: [
         Center(child: ClipRRect(borderRadius: BorderRadius.circular(24), child: Image.asset('assets/school_buddy.png', width: 88, height: 88))),
         const SizedBox(height: 16),

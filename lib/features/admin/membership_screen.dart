@@ -1,3 +1,7 @@
+import 'dart:ui' as ui;
+import 'package:flutter/rendering.dart';
+import 'package:share_plus/share_plus.dart';
+import 'qr_download.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
@@ -15,6 +19,24 @@ class MembershipScreen extends StatefulWidget {
 class _MembershipScreenState extends State<MembershipScreen> {
   late Future<dynamic> data=load();
   bool busy=false;
+  final qrKey=GlobalKey();
+  Future<void> exportQr(bool share) async {
+    try {
+      final boundary=qrKey.currentContext!.findRenderObject() as RenderRepaintBoundary;
+      final image=await boundary.toImage(pixelRatio:3);
+      final bytes=(await image.toByteData(format:ui.ImageByteFormat.png))!.buffer.asUint8List();
+      image.dispose();
+      final name='school-buddy-einladung.png';
+      final file=XFile.fromData(bytes,mimeType:'image/png',name:name);
+      if(share) {
+        if(!mounted)return;
+        final box=context.findRenderObject() as RenderBox;
+        await Share.shareXFiles([file],fileNameOverrides:[name],sharePositionOrigin:box.localToGlobal(Offset.zero)&box.size);
+      } else {
+        await downloadQr(bytes,name);
+      }
+    } catch (_) {if(mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Export nicht verfügbar. Bitte den Einladungscode kopieren.')));}
+  }
   Future<dynamic> load()=>widget.client.rpc('sb_admin_members',params:{'target':widget.group['id']});
   Future<void> change(String rpc,Map<String,dynamic> args) async {
     if(busy)return;
@@ -31,14 +53,15 @@ class _MembershipScreenState extends State<MembershipScreen> {
     return Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:600),child:ListView(padding:const EdgeInsets.all(24),children:[
       Text('Klasseneinladung',style:Theme.of(context).textTheme.headlineSmall),const SizedBox(height:12),
       if(code!=null && widget.group['archived']!=true)...[
-        Center(child:QrImageView(data:code,size:240,backgroundColor:Colors.white)),const SizedBox(height:12),SelectableText(code,textAlign:TextAlign.center),
+        Center(child:RepaintBoundary(key:qrKey,child:Container(color:Colors.white,padding:const EdgeInsets.all(12),child:Column(mainAxisSize:MainAxisSize.min,children:[Image.asset('assets/school_buddy.png',width:40,height:40),Text("${widget.group['school_name'] ?? 'School Buddy'}",style:const TextStyle(color:Colors.black)),Text("${widget.group['name']} · ${widget.group['year_name'] ?? ''}",style:const TextStyle(color:Colors.black)),QrImageView(data:code,size:160,backgroundColor:Colors.white)])))),const SizedBox(height:12),SelectableText(code,textAlign:TextAlign.center),
+        Wrap(alignment:WrapAlignment.center,children:[TextButton.icon(onPressed:()=>exportQr(true),icon:const Icon(Icons.share),label:const Text('QR-Code teilen')),if(kIsWeb || (defaultTargetPlatform==TargetPlatform.windows || defaultTargetPlatform==TargetPlatform.macOS || defaultTargetPlatform==TargetPlatform.linux)) TextButton.icon(onPressed:()=>exportQr(false),icon:const Icon(Icons.download),label:const Text('PNG speichern'))]),
         TextButton(onPressed:()=>Clipboard.setData(ClipboardData(text:code)),child:const Text('Code kopieren')),
       ],
       if(widget.group['archived']!=true) FilledButton(onPressed:busy?null:()=>change('sb_admin_invite',{'enabled':true}),child:Text(code==null?'QR-Code erzeugen':'QR-Code ersetzen')),
       if(code!=null) OutlinedButton(onPressed:busy?null:()=>change('sb_admin_invite',{'enabled':false}),child:const Text('Einladung widerrufen')),
       const Text('Wer den gültigen Code besitzt, kann direkt beitreten. Bestehende Mitglieder bleiben beim Widerruf erhalten.'),const SizedBox(height:24),
       Text('Mitglieder (${members.length})',style:Theme.of(context).textTheme.titleLarge),
-      for(final m in members) ListTile(title:Text('${m['email']??m['id']}'),trailing:IconButton(tooltip:'Mitglied entfernen',icon:const Icon(Icons.person_remove),onPressed:busy?null:() async {
+      for(final m in members) ListTile(title:Text('${m['display_name']??m['email']??m['id']}'),trailing:IconButton(tooltip:'Mitglied entfernen',icon:const Icon(Icons.person_remove),onPressed:busy?null:() async {
         final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Mitglied entfernen?'),content:const Text('Mit einem weiterhin gültigen Einladungscode ist ein erneuter Beitritt möglich.'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Abbrechen')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Entfernen'))]));
         if(yes==true && mounted)await change('sb_admin_remove_member',{'member':m['id']});
       })),
