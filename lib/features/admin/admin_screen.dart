@@ -1,3 +1,4 @@
+import '../curriculum/curriculum.dart';
 import 'dart:async';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -40,6 +41,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
       if (value == 'notebooks' && !allowed) value = 'classes';
       if (value == 'admin' && (offline || data?['admin'] != true)) return;
       if (value == 'classes' && offline) return;
+      if (value == 'week' && (offline || !allowed)) return;
       changeSelection(value);
     } finally { navigating = false; }
   }
@@ -78,7 +80,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
       if (!mounted || widget.client.auth.currentUser?.id != owner) return;
       setState(() {
         if (reloadClasses || offline || allowed != canOpen || data?['blocked'] != result['blocked']) revision++;
-        if (allowed != canOpen || (offline && selected != 'notebooks') || data?['blocked'] != result['blocked'] || data?['admin'] != result['admin'] || (reloadClasses && (selected != 'notebooks' || !canOpen))) contentKey = GlobalKey<NavigatorState>();
+        if ((allowed != canOpen && (selected == 'notebooks' || selected == 'week')) || (offline && selected != 'notebooks') || data?['blocked'] != result['blocked'] || data?['admin'] != result['admin'] || (reloadClasses && selected == 'classes' && !canOpen)) contentKey = GlobalKey<NavigatorState>();
         data = result; allowed = canOpen; loaded = true; offline = false;
       });
     } on PostgrestException {
@@ -95,7 +97,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
     } finally { checking = false; }
   }
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) { if (state == AppLifecycleState.resumed) refresh(reloadClasses: true); }
+  void didChangeAppLifecycleState(AppLifecycleState state) { if (state == AppLifecycleState.resumed) refresh(); }
   @override
   void dispose() { timer?.cancel(); connectivity?.cancel(); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
   @override
@@ -103,16 +105,18 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
     if (!loaded) return const Center(child: CircularProgressIndicator());
     final blocked = data?['blocked'] == true;
     final admin = !blocked && !offline && data?['admin'] == true;
-    final destination = blocked ? 'blocked' : selected == 'notebooks' && !allowed ? 'classes' : selected == 'admin' && !admin ? 'classes' : selected;
+    final destination = blocked ? 'blocked' : (selected == 'notebooks' && !allowed || selected == 'week' && (!allowed || offline)) ? 'classes' : selected == 'admin' && !admin ? 'classes' : selected;
     final entries = <(String, IconData, String)>[
       if (!blocked && allowed) ('notebooks', Icons.menu_book, 'Meine Schulhefte'),
       if (!blocked && !offline) ('classes', Icons.groups, 'Meine Klassen'),
+      if (!blocked && !offline && allowed) ('week', Icons.calendar_today, 'Wochenplan'),
       if (admin) ('admin', Icons.admin_panel_settings, 'Administration'),
       ('account', Icons.settings_outlined, 'Einstellungen'),
     ];
     Widget page() {
       if (blocked) return const Scaffold(body: Center(child: _AccessNotice(icon: Icons.lock_outline, title: 'Dein Konto ist gesperrt', detail: 'Bitte wende dich an deine School-Buddy-Administration.')));
       if (destination == 'notebooks' && allowed) return _LocalNotebooks(client: widget.client, verify: verifyNavigation);
+      if (destination == 'week' && allowed && !offline) return MyWeekScreen(client: widget.client);
       if (destination == 'admin' && admin) return AdminScreen(client: widget.client);
       if (destination == 'account') return Scaffold(appBar: AppBar(title: const Text('Einstellungen')), body: ListView(padding: const EdgeInsets.all(24), children: [_ProfileEditor(client: widget.client, onSaved: () => setState(() {})), if (admin) OutlinedButton(onPressed: () => contentKey.currentState?.push(MaterialPageRoute<void>(builder: (_) => StorageScreen(client: widget.client))), child: const Text('Cloud-Bildspeicher testen'))]));
       return Scaffold(appBar: AppBar(title: const Text('Meine Klassen')), body: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 650), child: ListView(padding: const EdgeInsets.all(24), children: [if (!offline) MyClasses(client: widget.client, key: ValueKey(revision), onJoined: () => refresh(reloadClasses: true)), if (!allowed) Text(offline ? 'Offline – bitte online prüfen.' : 'Für Schulhefte benötigst du eine aktive Klassenzugehörigkeit.'), if (!allowed || offline) TextButton(onPressed: () => refresh(reloadClasses: true), child: const Text('Berechtigung aktualisieren'))]))));

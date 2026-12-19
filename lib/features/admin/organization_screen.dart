@@ -1,3 +1,4 @@
+import '../curriculum/curriculum.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'membership_screen.dart';
@@ -47,7 +48,7 @@ class _OrganizationScreenState extends State<OrganizationScreen> {
     if(result!=null && mounted) await save('sb_admin_class',result);
   }
   @override
-  Widget build(BuildContext context) => Scaffold(appBar:AppBar(title:const Text('Schulen & Klassen'),actions:[IconButton(onPressed:busy?null:refresh,icon:const Icon(Icons.refresh))]),body:FutureBuilder<dynamic>(future:data,builder:(context,snapshot){
+  Widget build(BuildContext context) => Scaffold(appBar:AppBar(leading:IconButton(icon:const Icon(Icons.arrow_back),tooltip:'Zurück',onPressed:(){if(yearId!=null){setState(()=>yearId=null);}else if(schoolId!=null){setState(()=>schoolId=null);}else{Navigator.pop(context);}}),title:const Text('Schulen & Klassen'),actions:[IconButton(onPressed:busy?null:refresh,icon:const Icon(Icons.refresh))]),body:FutureBuilder<dynamic>(future:data,builder:(context,snapshot){
     if(snapshot.hasError) return Center(child:TextButton(onPressed:refresh,child:const Text('Organisation nicht verfügbar – erneut versuchen')));
     if(!snapshot.hasData) return const Center(child:CircularProgressIndicator());
     final org=snapshot.data as Map;
@@ -67,9 +68,11 @@ class _OrganizationScreenState extends State<OrganizationScreen> {
     ];
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        if(selectedSchool!=null) TextButton.icon(onPressed:()=>setState((){if(selectedYear!=null){yearId=null;}else{schoolId=null;yearId=null;}}),icon:const Icon(Icons.arrow_back),label:Text(selectedYear!=null?'Schuljahre':'Alle Schulen')),
+        if(selectedSchool!=null) OutlinedButton.icon(onPressed:()=>setState((){if(selectedYear!=null){yearId=null;}else{schoolId=null;yearId=null;}}),icon:const Icon(Icons.arrow_back),label:Text(selectedYear!=null?'Schuljahre':'Alle Schulen')),
         Text(selectedSchool==null?'Schulen':selectedYear==null?'${selectedSchool['name']}':'${selectedSchool['name']} · ${selectedYear['name']}',style:Theme.of(context).textTheme.titleLarge),const SizedBox(height:12),
         FilledButton.icon(onPressed:busy?null:()=>selectedSchool==null?school():selectedYear==null?year(selectedSchool):group(selectedSchool,schoolYears,selectedYear),icon:const Icon(Icons.add),label:Text(selectedSchool==null?'Neue Schule':selectedYear==null?'Neues Schuljahr':'Neue Klasse / Gruppe')),
+        if(selectedSchool!=null && selectedYear==null) OutlinedButton.icon(onPressed:()=>Navigator.push<void>(context,MaterialPageRoute<void>(builder:(_)=>CurriculumScreen(client:widget.client,group:selectedSchool,schoolOnly:true))),icon:const Icon(Icons.book),label:const Text('Fächer der Schule')),
+        if(selectedSchool!=null && selectedYear==null) OutlinedButton.icon(onPressed:()=>Navigator.push<void>(context,MaterialPageRoute<void>(builder:(_)=>HolidaysScreen(client:widget.client,school:selectedSchool))),icon:const Icon(Icons.event_busy),label:const Text('Schulfreie Tage')),
         if(busy) const LinearProgressIndicator(),
       ])),
       Expanded(child:GridView.extent(maxCrossAxisExtent:260,mainAxisExtent:160,padding:const EdgeInsets.all(12),crossAxisSpacing:8,mainAxisSpacing:8,children:tiles)),

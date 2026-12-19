@@ -94,3 +94,6 @@ Keine SQL-Migration. Admin-Klassenbeitritt, automatische Aktualisierung der Zugr
 - Benutzerverwaltung: Abstände, gegliederte Details, lokale Datumsformatierung und Bestätigung vor Sperrung.
 - Klasseneinladungen: lokaler QR-Bildimport über Dateiauswahl und zxing2.
 - Keine SQL-Migration.
+
+### 0.6.0
+Run `supabase/migrations/202612170002_curriculum.sql` before deployment. Administrators manage school subjects and class-specific versioned weekly plans from class details, and school holidays from the school organization. Members can read their weekly plan online. No automatic notebook generation yet. Existing plans are append-only; changes after the initial plan must start in the future. Holiday entries and subject display metadata remain editable.

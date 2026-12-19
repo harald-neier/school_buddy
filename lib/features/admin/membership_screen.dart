@@ -1,3 +1,4 @@
+import '../curriculum/curriculum.dart';
 import 'dart:typed_data';
 import 'package:image/image.dart' as img;
 import 'package:zxing2/qrcode.dart';
@@ -56,6 +57,7 @@ class _MembershipScreenState extends State<MembershipScreen> {
     if(!s.hasData)return const Center(child:CircularProgressIndicator());
     final info=s.data as Map; final code=info['code'] as String?; final members=info['members'] as List;
     return Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:600),child:ListView(padding:const EdgeInsets.all(24),children:[
+      FilledButton.icon(onPressed:()=>Navigator.push<void>(context,MaterialPageRoute<void>(builder:(_)=>CurriculumScreen(client:widget.client,group:widget.group))),icon:const Icon(Icons.calendar_today),label:const Text('Fächer & Wochenplan')),const SizedBox(height:24),
       Text('Klasseneinladung',style:Theme.of(context).textTheme.headlineSmall),const SizedBox(height:12),
       if(code!=null && widget.group['archived']!=true)...[
         Center(child:RepaintBoundary(key:qrKey,child:Container(color:Colors.white,padding:const EdgeInsets.all(12),child:Column(mainAxisSize:MainAxisSize.min,children:[Image.asset('assets/school_buddy.png',width:40,height:40),Text("${widget.group['school_name'] ?? 'School Buddy'}",style:const TextStyle(color:Colors.black)),Text("${widget.group['name']} · ${widget.group['year_name'] ?? ''}",style:const TextStyle(color:Colors.black)),QrImageView(data:code,size:160,backgroundColor:Colors.white)])))),const SizedBox(height:12),SelectableText(code,textAlign:TextAlign.center),
