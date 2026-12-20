@@ -3,7 +3,8 @@ import 'package:drift_flutter/drift_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 class Notebook {
-  const Notebook(this.id, this.name, this.color);
+  const Notebook(this.id, this.name, this.color, [this.symbol]);
+  final String? symbol;
   final String id, name;
   final int color;
 }
@@ -32,6 +33,7 @@ class SchoolStore {
   final _uuid = const Uuid();
   Future<void> open() async {
     await _db.customSelect('SELECT 1').get();
+    await _db.ensureManagedSchema();
   }
 
   Future<List<Map<String, Object?>>> _select(
@@ -50,12 +52,13 @@ class SchoolStore {
           .toList();
 
   Future<List<Notebook>> notebooks() async =>
-      (await _select('SELECT * FROM notebooks ORDER BY name', []))
+      (await _select('SELECT n.*, m.symbol FROM notebooks n LEFT JOIN managed_notebooks m ON m.id=n.id ORDER BY n.name', []))
           .map(
             (r) => Notebook(
               r['id'] as String,
               r['name'] as String,
               r['color'] as int,
+              r['symbol'] as String?,
             ),
           )
           .toList();
@@ -64,6 +67,27 @@ class SchoolStore {
       'INSERT INTO notebooks VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,color=excluded.color',
       [id ?? _uuid.v4(), name, color],
     );
+  }
+
+  String managedId(String subject, String year) => _uuid.v5('6ba7b811-9dad-11d1-80b4-00c04fd430c8', 'school-buddy/$year/$subject');
+  Future<Notebook> ensureManagedNotebook(String subject, String year, String name, int color, String symbol) async {
+    final id = managedId(subject, year);
+    await _db.transaction(() async {
+      await saveNotebook(id, name, color);
+      await _db.customStatement('INSERT INTO managed_notebooks(id,symbol) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET symbol=excluded.symbol', [id,symbol]);
+    });
+    return Notebook(id, name, color, symbol);
+  }
+  Future<NoteEntry> ensureDailyEntry(String notebook, String date) async {
+    return _db.transaction(() async {
+      final existing = await entries(notebook);
+      for (final entry in existing) {
+        if (entry.date == date) return entry;
+      }
+      final id = _uuid.v4();
+      await saveEntry(notebook, id, 'Mitschrift', date);
+      return NoteEntry(id, 'Mitschrift', date);
+    });
   }
 
   Future<void> deleteNotebook(String id) async {
@@ -89,6 +113,8 @@ class SchoolStore {
     String title,
     String date,
   ) async {
+    final duplicates = (await entries(notebook)).where((e) => e.date == date && e.id != id);
+    if (duplicates.isNotEmpty) throw StateError('Für dieses Datum existiert bereits eine Mitschrift.');
     await _db.customStatement(
       'INSERT INTO entries VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,date=excluded.date',
       [id ?? _uuid.v4(), notebook, title, date],
@@ -138,15 +164,26 @@ class _SchoolDatabase extends GeneratedDatabase {
   List<DatabaseSchemaEntity> get allSchemaEntities => const [];
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
+
+  Future<void> ensureManagedSchema() async {
+    await customStatement(
+      'CREATE TABLE IF NOT EXISTS managed_notebooks(id TEXT PRIMARY KEY REFERENCES notebooks(id) ON DELETE CASCADE,symbol TEXT NOT NULL)',
+      [],
+    );
+  }
   @override
   MigrationStrategy get migration => MigrationStrategy(
+    onUpgrade: (m, from, to) async {
+      if (from < 2) await ensureManagedSchema();
+    },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys=ON', []);
       await customStatement(
         'CREATE TABLE IF NOT EXISTS notebooks(id TEXT PRIMARY KEY,name TEXT NOT NULL,color INTEGER NOT NULL)',
         [],
       );
+      await ensureManagedSchema();
       await customStatement(
         'CREATE TABLE IF NOT EXISTS entries(id TEXT PRIMARY KEY,notebook_id TEXT NOT NULL REFERENCES notebooks(id) ON DELETE CASCADE,title TEXT NOT NULL,date TEXT NOT NULL)',
         [],

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'dart:typed_data';
 
 import '../../core/store.dart';
+import '../curriculum/curriculum.dart' show symbols;
 
 
 const colors = [
@@ -179,7 +180,7 @@ class _NotebookScreenState extends State<NotebookScreen> {
                               ),
                             ),
                             Icon(
-                              subjectIcon(n.name),
+                              (n.symbol == null ? subjectIcon(n.name) : symbols[n.symbol] ?? Icons.book),
                               size: 48,
                               color: Colors.white,
                             ),
@@ -320,7 +321,7 @@ class _EntryScreenState extends State<EntryScreen> {
         return ListView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
           children: [
-            Container(padding: const EdgeInsets.all(20), decoration: BoxDecoration(color: Color(widget.notebook.color), borderRadius: BorderRadius.circular(20)), child: Row(children: [Icon(subjectIcon(widget.notebook.name), color: Colors.white, size: 36), const SizedBox(width: 16), Expanded(child: Text('${s.data!.length} Mitschriften', style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)))])),
+            Container(padding: const EdgeInsets.all(20), decoration: BoxDecoration(color: Color(widget.notebook.color), borderRadius: BorderRadius.circular(20)), child: Row(children: [Icon((widget.notebook.symbol == null ? subjectIcon(widget.notebook.name) : symbols[widget.notebook.symbol] ?? Icons.book), color: Colors.white, size: 36), const SizedBox(width: 16), Expanded(child: Text('${s.data!.length} Mitschriften', style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)))])),
             const SizedBox(height: 12),
             for (final e in s.data!)
               Card(child: ListTile(

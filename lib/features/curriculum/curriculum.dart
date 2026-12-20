@@ -10,7 +10,73 @@ int isoWeek(DateTime d) {
 }
 DateTime dayOnly(DateTime d) => DateTime(d.year,d.month,d.day);
 Color subjectColor(Map s) => Color(0xff000000 | (int.tryParse('${s['color']}'.replaceFirst('#',''),radix:16) ?? 0x2563eb));
-const symbols = <String,IconData>{'book':Icons.book,'math':Icons.calculate,'language':Icons.translate,'science':Icons.science,'history':Icons.history,'music':Icons.music_note,'sport':Icons.sports_soccer,'art':Icons.palette,'world':Icons.public};
+const symbolGroups = <String,List<String>>{
+  'Sprachen und Literatur': ['book', 'language', 'library', 'writing', 'chat', 'news', 'reading', 'letters'],
+  'Mathematik und Naturwissenschaften': ['math', 'science', 'functions', 'geometry', 'ruler', 'biology', 'leaf', 'physics', 'water', 'light'],
+  'Geografie und Geschichte': ['world', 'history', 'map', 'mountain', 'museum', 'castle', 'compass', 'flag'],
+  'Kunst und Musik': ['art', 'music', 'brush', 'headphones', 'piano', 'theater', 'camera', 'movie'],
+  'Technik und Informatik': ['computer', 'code', 'chip', 'tools', 'engineering', 'robot', 'keyboard', 'network'],
+  'Sport und Allgemeines': ['sport', 'fitness', 'bike', 'run', 'trophy', 'heart', 'people', 'law', 'school', 'star', 'food', 'health', 'religion', 'basketball'],
+};
+const symbols = <String,IconData>{
+  'book': Icons.book,
+  'language': Icons.translate,
+  'library': Icons.local_library,
+  'writing': Icons.edit,
+  'chat': Icons.chat,
+  'news': Icons.article,
+  'reading': Icons.menu_book,
+  'letters': Icons.text_fields,
+  'math': Icons.calculate,
+  'science': Icons.science,
+  'functions': Icons.functions,
+  'geometry': Icons.architecture,
+  'ruler': Icons.straighten,
+  'biology': Icons.biotech,
+  'leaf': Icons.eco,
+  'physics': Icons.bolt,
+  'water': Icons.water_drop,
+  'light': Icons.lightbulb,
+  'world': Icons.public,
+  'history': Icons.history,
+  'map': Icons.map,
+  'mountain': Icons.terrain,
+  'museum': Icons.museum,
+  'castle': Icons.castle,
+  'compass': Icons.explore,
+  'flag': Icons.flag,
+  'art': Icons.palette,
+  'music': Icons.music_note,
+  'brush': Icons.brush,
+  'headphones': Icons.headphones,
+  'piano': Icons.piano,
+  'theater': Icons.theater_comedy,
+  'camera': Icons.camera_alt,
+  'movie': Icons.movie,
+  'computer': Icons.computer,
+  'code': Icons.code,
+  'chip': Icons.memory,
+  'tools': Icons.build,
+  'engineering': Icons.engineering,
+  'robot': Icons.smart_toy,
+  'keyboard': Icons.keyboard,
+  'network': Icons.lan,
+  'sport': Icons.sports_soccer,
+  'fitness': Icons.fitness_center,
+  'bike': Icons.directions_bike,
+  'run': Icons.directions_run,
+  'trophy': Icons.emoji_events,
+  'heart': Icons.favorite,
+  'people': Icons.groups,
+  'law': Icons.balance,
+  'school': Icons.school,
+  'star': Icons.star,
+  'food': Icons.restaurant,
+  'health': Icons.medical_services,
+  'religion': Icons.church,
+  'basketball': Icons.sports_basketball,
+};
+String weekdayName(DateTime d) => const ['Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag','Sonntag'][d.weekday-1];
 class CurriculumScreen extends StatefulWidget {
  const CurriculumScreen({super.key,required this.client,required this.group,this.schoolOnly=false});
  final SupabaseClient client; final Map group; final bool schoolOnly;
@@ -29,7 +95,7 @@ class _CurriculumState extends State<CurriculumScreen>{
     const SizedBox(height:16),const Text('Farbe'),const SizedBox(height:8),
     Wrap(spacing:8,runSpacing:8,children:[for(final c in ['#2563eb','#16a34a','#dc2626','#9333ea','#ea580c','#64748b']) ChoiceChip(label:Icon(Icons.circle,color:subjectColor({'color':c})),selected:color==c,onSelected:(_)=>update(()=>color=c))]),
     const SizedBox(height:16),const Text('Symbol'),const SizedBox(height:8),
-    Wrap(spacing:8,runSpacing:8,children:[for(final e in symbols.entries) ChoiceChip(label:Icon(e.value),selected:symbol==e.key,onSelected:(_)=>update(()=>symbol=e.key))]),
+    for(final group in symbolGroups.entries) ...[const SizedBox(height:12),Text(group.key),const SizedBox(height:6),Wrap(spacing:6,runSpacing:6,children:[for(final key in group.value) ChoiceChip(label:Icon(symbols[key],color:subjectColor({'color':color})),selected:symbol==key,onSelected:(_)=>update(()=>symbol=key))])],
   ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Abbrechen')),FilledButton(onPressed:name.trim().isEmpty?null:()=>Navigator.pop(ctx,true),child:const Text('Speichern'))],
  )));
  if(result==true&&mounted)await save('sb_admin_subject',{'school':widget.schoolOnly?widget.group['id']:widget.group['school_id'],'target':s?['id'],'label':name.trim(),'shade':color,'icon_name':symbol});

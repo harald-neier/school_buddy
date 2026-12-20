@@ -1,3 +1,4 @@
+import '../notebooks/daily_screen.dart';
 import '../curriculum/curriculum.dart';
 import 'dart:async';
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -24,7 +25,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
   Map? data;
   bool checking = false, loaded = false, offline = false, allowed = false;
   int revision = 0;
-  String selected = 'notebooks';
+  String selected = 'daily';
   GlobalKey<NavigatorState> contentKey = GlobalKey<NavigatorState>();
   Future<void>? pendingCheck;
   bool navigating = false;
@@ -38,7 +39,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
     try {
       await refresh(reloadClasses: value == 'classes');
       if (!mounted || data?['blocked'] == true) return;
-      if (value == 'notebooks' && !allowed) value = 'classes';
+      if ((value == 'notebooks' || value == 'daily') && !allowed) value = 'classes';
       if (value == 'admin' && (offline || data?['admin'] != true)) return;
       if (value == 'classes' && offline) return;
       if (value == 'week' && (offline || !allowed)) return;
@@ -80,7 +81,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
       if (!mounted || widget.client.auth.currentUser?.id != owner) return;
       setState(() {
         if (reloadClasses || offline || allowed != canOpen || data?['blocked'] != result['blocked']) revision++;
-        if ((allowed != canOpen && (selected == 'notebooks' || selected == 'week')) || (offline && selected != 'notebooks') || data?['blocked'] != result['blocked'] || data?['admin'] != result['admin'] || (reloadClasses && selected == 'classes' && !canOpen)) contentKey = GlobalKey<NavigatorState>();
+        if ((allowed != canOpen && (selected == 'notebooks' || selected == 'daily' || selected == 'week')) || (offline && selected != 'notebooks' && selected != 'daily') || data?['blocked'] != result['blocked'] || data?['admin'] != result['admin'] || (reloadClasses && selected == 'classes' && !canOpen)) contentKey = GlobalKey<NavigatorState>();
         data = result; allowed = canOpen; loaded = true; offline = false;
       });
     } on PostgrestException {
@@ -93,7 +94,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
       if (owner == null) return;
       final prefs = await SharedPreferences.getInstance();
       final canOpen = data?['blocked'] != true && await checkNotebookAccess(widget.client, owner, prefs);
-      if (mounted && widget.client.auth.currentUser?.id == owner) setState(() { if (allowed != canOpen || (!offline && selected != 'notebooks')) contentKey = GlobalKey<NavigatorState>(); loaded = true; offline = true; allowed = canOpen; });
+      if (mounted && widget.client.auth.currentUser?.id == owner) setState(() { if (allowed != canOpen || (!offline && selected != 'notebooks' && selected != 'daily')) contentKey = GlobalKey<NavigatorState>(); loaded = true; offline = true; allowed = canOpen; });
     } finally { checking = false; }
   }
   @override
@@ -105,8 +106,9 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
     if (!loaded) return const Center(child: CircularProgressIndicator());
     final blocked = data?['blocked'] == true;
     final admin = !blocked && !offline && data?['admin'] == true;
-    final destination = blocked ? 'blocked' : (selected == 'notebooks' && !allowed || selected == 'week' && (!allowed || offline)) ? 'classes' : selected == 'admin' && !admin ? 'classes' : selected;
+    final destination = blocked ? 'blocked' : ((selected == 'notebooks' || selected == 'daily') && !allowed || selected == 'week' && (!allowed || offline)) ? 'classes' : selected == 'admin' && !admin ? 'classes' : selected;
     final entries = <(String, IconData, String)>[
+      if (!blocked && allowed) ('daily', Icons.today, 'Tagesübersicht'),
       if (!blocked && allowed) ('notebooks', Icons.menu_book, 'Meine Schulhefte'),
       if (!blocked && !offline) ('classes', Icons.groups, 'Meine Klassen'),
       if (!blocked && !offline && allowed) ('week', Icons.calendar_today, 'Wochenplan'),
@@ -115,6 +117,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
     ];
     Widget page() {
       if (blocked) return const Scaffold(body: Center(child: _AccessNotice(icon: Icons.lock_outline, title: 'Dein Konto ist gesperrt', detail: 'Bitte wende dich an deine School-Buddy-Administration.')));
+      if (destination == 'daily' && allowed) return _LocalNotebooks(client: widget.client, verify: verifyNavigation, daily: true);
       if (destination == 'notebooks' && allowed) return _LocalNotebooks(client: widget.client, verify: verifyNavigation);
       if (destination == 'week' && allowed && !offline) return MyWeekScreen(client: widget.client);
       if (destination == 'admin' && admin) return AdminScreen(client: widget.client);
@@ -205,20 +208,38 @@ class _AccessNotice extends StatelessWidget {
 }
 
 class _LocalNotebooks extends StatefulWidget {
-  const _LocalNotebooks({required this.client, required this.verify});
+  const _LocalNotebooks({required this.client, required this.verify, this.daily = false});
+  final bool daily;
   final Future<bool> Function() verify;
   final SupabaseClient client;
   @override State<_LocalNotebooks> createState() => _LocalNotebooksState();
 }
 class _LocalNotebooksState extends State<_LocalNotebooks> {
   late final SchoolStore store = SchoolStore(owner: widget.client.auth.currentUser!.id);
-  late final Future<void> ready = store.open();
+  late final Future<void> ready = prepare();
+  Future<void> prepare() async {
+    await store.open();
+    if (widget.daily) return;
+    final owner = widget.client.auth.currentUser?.id;
+    try {
+      final result = await widget.client.rpc('sb_my_daily_notes', params: {'target_day': isoDay(DateTime.now())}).timeout(const Duration(seconds: 8));
+      if (!mounted || widget.client.auth.currentUser?.id != owner) return;
+      final existing = (await store.notebooks()).map((n) => n.id).toSet();
+      for (final row in (result as List).cast<Map>()) {
+        if (!mounted || widget.client.auth.currentUser?.id != owner) return;
+        final subject = '${row['subject_id']}', year = '${row['year_id']}';
+        if (existing.contains(store.managedId(subject, year))) {
+          await store.ensureManagedNotebook(subject, year, '${row['name']} · ${row['year_name']}', subjectColor(row).value, '${row['symbol'] ?? 'book'}');
+        }
+      }
+    } catch (_) { /* Keep locally available notebooks when offline. */ }
+  }
   @override void initState() { super.initState(); ready; }
   @override void dispose() { ready.then((_) => store.close()).catchError((Object _) {}); super.dispose(); }
   @override Widget build(BuildContext context) => FutureBuilder<void>(future: ready, builder: (context, snapshot) {
     if (snapshot.hasError) return const Center(child: Text('Schulhefte konnten nicht geöffnet werden.'));
     if (snapshot.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
-    return NotebookScreen(store: store, verify: widget.verify);
+    return widget.daily ? DailyScreen(client: widget.client, store: store, verify: widget.verify) : NotebookScreen(store: store, verify: widget.verify);
   });
 }
 
