@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart'
     show kIsWeb, defaultTargetPlatform, TargetPlatform;
@@ -76,6 +77,10 @@ class NotebookScreen extends StatefulWidget {
 }
 
 class _NotebookScreenState extends State<NotebookScreen> {
+  StreamSubscription<String>? cloudSubscription;
+  @override void initState() { super.initState(); cloudSubscription = widget.store.cloudUpdates.listen((_) { if (mounted) setState(() => data = widget.store.notebooks()); }); }
+  @override void dispose() { cloudSubscription?.cancel(); super.dispose(); }
+
   late Future<List<Notebook>> data = widget.store.notebooks();
   void refresh() => setState(() => data = widget.store.notebooks());
   Future<void> edit([Notebook? n]) async {
@@ -280,6 +285,10 @@ class EntryScreen extends StatefulWidget {
 }
 
 class _EntryScreenState extends State<EntryScreen> {
+  StreamSubscription<String>? cloudSubscription;
+  @override void initState() { super.initState(); cloudSubscription = widget.store.cloudUpdates.listen((_) { if (mounted) setState(() => data = widget.store.entries(widget.notebook.id)); }); }
+  @override void dispose() { cloudSubscription?.cancel(); super.dispose(); }
+
   late Future<List<NoteEntry>> data = widget.store.entries(widget.notebook.id);
   void refresh() =>
       setState(() => data = widget.store.entries(widget.notebook.id));
@@ -436,6 +445,10 @@ class PageScreen extends StatefulWidget {
 }
 
 class _PageScreenState extends State<PageScreen> {
+  StreamSubscription<String>? cloudSubscription;
+  @override void initState() { super.initState(); cloudSubscription = widget.store.cloudUpdates.listen((_) { if (mounted) setState(() => data = widget.store.pages(widget.entry.id)); }); }
+  @override void dispose() { cloudSubscription?.cancel(); super.dispose(); }
+
   late Future<List<NotePage>> data = widget.store.pages(widget.entry.id);
   bool busy = false;
   void refresh() => setState(() => data = widget.store.pages(widget.entry.id));

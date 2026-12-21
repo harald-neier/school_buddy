@@ -9,7 +9,7 @@ class PageSyncResult {
 }
 
 Future<PageSyncResult> syncPages(SupabaseClient client, SchoolStore store,
-    String owner, void Function(String) progress) async {
+    String owner, void Function(String) progress, {void Function()? onImported}) async {
   final result = PageSyncResult();
   Future<void> check() async {
     if (client.auth.currentUser?.id != owner ||
@@ -63,7 +63,7 @@ Future<PageSyncResult> syncPages(SupabaseClient client, SchoolStore store,
       final bytes = await bucket.download(path).timeout(const Duration(seconds: 90));
       if (bytes.isEmpty || bytes.length > 20*1024*1024) throw StateError('Ungültige Bildgröße');
       await check();
-      if (await store.importCloudPage(id, entry, page['position'] as int, bytes)) result.downloaded++;
+      if (await store.importCloudPage(id, entry, page['position'] as int, bytes)) { result.downloaded++; onImported?.call(); }
     } catch (e) { result.failed++; result.error = e.toString(); }
   }
   return result;

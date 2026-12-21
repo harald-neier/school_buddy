@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 import 'package:uuid/uuid.dart';
@@ -21,13 +22,17 @@ class NotePage {
 }
 
 class SchoolStore {
-  SchoolStore({String? owner}) : _db = _SchoolDatabase(driftDatabase(
+  SchoolStore({this.owner}) : _db = _SchoolDatabase(driftDatabase(
     name: owner == null ? 'school_buddy' : 'school_buddy_$owner',
     web: DriftWebOptions(
       sqlite3Wasm: Uri.base.resolve('sqlite3.wasm'),
       driftWorker: Uri.base.resolve('drift_worker.js'),
     ),
   ));
+  final String? owner;
+  static final _cloudEvents = StreamController<String>.broadcast();
+  static void cloudChanges(String owner) => _cloudEvents.add(owner);
+  Stream<String> get cloudUpdates => _cloudEvents.stream.where((id) => id == owner);
   final _SchoolDatabase _db;
   Future<void> close() => _db.close();
   final _uuid = const Uuid();
@@ -120,7 +125,7 @@ class SchoolStore {
 
   Future<Map<String, int>> importMetadata(List<dynamic> books, Map<String, dynamic> aliases) async {
     return _db.transaction(() async {
-      var conflicts = 0, downloaded = 0, skipped = 0;
+      var conflicts = 0, downloaded = 0, skipped = 0, downloadedBooks = 0;
       for (final alias in aliases.entries) {
         await _db.customStatement('INSERT OR REPLACE INTO sync_entry_alias VALUES (?,?)', [alias.key, alias.value as String]);
       }
@@ -134,6 +139,7 @@ class SchoolStore {
         final existing = await _select('SELECT * FROM notebooks WHERE id=?', [id]);
         if (existing.isEmpty) {
           await saveNotebook(id, b['name'] as String, b['color'] as int);
+          downloadedBooks++;
           if (b['symbol'] != null) await _db.customStatement('INSERT OR IGNORE INTO managed_notebooks VALUES (?,?)', [id,b['symbol']]);
         } else if (existing.first['name'] != b['name'] || existing.first['color'] != b['color']) {
           conflicts++;
@@ -158,7 +164,7 @@ class SchoolStore {
           downloaded++;
         }
       }
-      return {'conflicts': conflicts, 'downloaded': downloaded, 'skipped': skipped};
+      return {'conflicts': conflicts, 'downloaded': downloaded, 'downloadedBooks': downloadedBooks, 'skipped': skipped};
     });
   }
 

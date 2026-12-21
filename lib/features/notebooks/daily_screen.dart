@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -16,6 +17,10 @@ class DailyScreen extends StatefulWidget {
   @override State<DailyScreen> createState() => _DailyScreenState();
 }
 class _DailyScreenState extends State<DailyScreen> {
+  StreamSubscription<String>? cloudSubscription;
+  @override void initState() { super.initState(); cloudSubscription = widget.store.cloudUpdates.listen((_) { if (mounted) setState(() => data = missingOnly ? loadMissing() : load(day)); }); }
+  @override void dispose() { cloudSubscription?.cancel(); super.dispose(); }
+
   DateTime day = dayOnly(DateTime.now());
   late Future<List<Map>> data = missingOnly ? loadMissing() : load(day);
   String? holiday;
