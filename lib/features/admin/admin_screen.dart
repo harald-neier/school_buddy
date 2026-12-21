@@ -1,3 +1,4 @@
+import '../notebooks/metadata_sync.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'dart:convert';
 import '../notebooks/daily_screen.dart';
@@ -163,7 +164,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
       if (destination == 'notebooks' && allowed) return _LocalNotebooks(client: widget.client, verify: verifyNavigation);
       if (destination == 'week' && allowed && !offline) return MyWeekScreen(client: widget.client);
       if (destination == 'admin' && admin) return AdminScreen(client: widget.client);
-      if (destination == 'account') return Scaffold(appBar: AppBar(title: const Text('Einstellungen')), body: ListView(padding: const EdgeInsets.all(24), children: [_ProfileEditor(client: widget.client, onSaved: () => setState(() {})), if (admin) OutlinedButton(onPressed: () => contentKey.currentState?.push(MaterialPageRoute<void>(builder: (_) => StorageScreen(client: widget.client))), child: const Text('Cloud-Bildspeicher testen'))]));
+      if (destination == 'account') return Scaffold(appBar: AppBar(title: const Text('Einstellungen')), body: ListView(padding: const EdgeInsets.all(24), children: [_ProfileEditor(client: widget.client, onSaved: () => setState(() {})), if (allowed && !offline) MetadataSync(client: widget.client), if (admin) OutlinedButton(onPressed: () => contentKey.currentState?.push(MaterialPageRoute<void>(builder: (_) => StorageScreen(client: widget.client))), child: const Text('Cloud-Bildspeicher testen'))]));
       return Scaffold(appBar: AppBar(title: const Text('Meine Klassen')), body: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 650), child: ListView(padding: const EdgeInsets.all(24), children: [if (!offline) MyClasses(client: widget.client, key: ValueKey(revision), onJoined: () => refresh(reloadClasses: true)), if (!allowed) Text(offline ? 'Offline – bitte online prüfen.' : 'Für Schulhefte benötigst du eine aktive Klassenzugehörigkeit.'), if (!allowed || offline) TextButton(onPressed: () => refresh(reloadClasses: true), child: const Text('Berechtigung aktualisieren'))]))));
     }
     return LayoutBuilder(builder: (context, constraints) {

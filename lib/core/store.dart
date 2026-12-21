@@ -84,8 +84,9 @@ class SchoolStore {
       for (final entry in existing) {
         if (entry.date == date) return entry;
       }
-      final id = _uuid.v4();
+      final id = _uuid.v5('6ba7b811-9dad-11d1-80b4-00c04fd430c8', 'school-buddy/daily/$notebook/$date');
       await saveEntry(notebook, id, 'Mitschrift', date);
+      await _db.customStatement('INSERT OR IGNORE INTO sync_daily VALUES (?)', [id]);
       return NoteEntry(id, 'Mitschrift', date);
     });
   }
@@ -106,8 +107,66 @@ class SchoolStore {
   Future<int> dailyPageCount(String book, String date) async =>
       (await _select('SELECT COUNT(*) AS n FROM pages p JOIN entries e ON e.id=p.entry_id WHERE e.notebook_id=? AND e.date=?', [book,date])).first['n'] as int;
 
+  // Additive metadata pilot: no remote updates or deletions.
+  Future<List<Map<String, Object?>>> metadataSnapshot() async {
+    return _db.transaction(() async {
+      final books = (await _select('SELECT n.*, m.symbol FROM notebooks n LEFT JOIN managed_notebooks m ON m.id=n.id', [])).map((r) => Map<String, Object?>.of(r)).toList();
+      for (final book in books) {
+        book['entries'] = await _select('SELECT e.*, a.cloud_id, CASE WHEN d.id IS NOT NULL THEN 1 ELSE 0 END AS daily FROM entries e LEFT JOIN sync_entry_alias a ON a.local_id=e.id LEFT JOIN sync_daily d ON d.id=e.id WHERE e.notebook_id=?', [book['id'] as String]);
+      }
+      return books;
+    });
+  }
+
+  Future<Map<String, int>> importMetadata(List<dynamic> books, Map<String, dynamic> aliases) async {
+    return _db.transaction(() async {
+      var conflicts = 0, downloaded = 0, skipped = 0;
+      for (final alias in aliases.entries) {
+        await _db.customStatement('INSERT OR REPLACE INTO sync_entry_alias VALUES (?,?)', [alias.key, alias.value as String]);
+      }
+      for (final raw in books) {
+        final b = Map<String, dynamic>.from(raw as Map);
+        final id = b['client_id'] as String;
+        if ((await _select('SELECT id FROM sync_hidden WHERE id=?', [id])).isNotEmpty) {
+          skipped += (b['entries'] as List).length;
+          continue;
+        }
+        final existing = await _select('SELECT * FROM notebooks WHERE id=?', [id]);
+        if (existing.isEmpty) {
+          await saveNotebook(id, b['name'] as String, b['color'] as int);
+          if (b['symbol'] != null) await _db.customStatement('INSERT OR IGNORE INTO managed_notebooks VALUES (?,?)', [id,b['symbol']]);
+        } else if (existing.first['name'] != b['name'] || existing.first['color'] != b['color']) {
+          conflicts++;
+        }
+        for (final rawEntry in b['entries'] as List) {
+          final e = Map<String, dynamic>.from(rawEntry as Map);
+          final date = e['date'] as String;
+          final cloudId = e['id'] as String;
+          final local = await _select('SELECT e.* FROM entries e LEFT JOIN sync_entry_alias a ON a.local_id=e.id WHERE e.notebook_id=? AND (e.id=? OR a.cloud_id=?)', [id,cloudId,cloudId]);
+          if (local.isNotEmpty) {
+            if (local.any((r) => r['title'] != e['title'] || r['date'] != date)) conflicts++;
+            skipped++;
+            continue;
+          }
+          if ((await _select('SELECT id FROM sync_hidden WHERE id IN (?,?)', ['entry/$cloudId','$id/$date'])).isNotEmpty) {
+            skipped++;
+            continue;
+          }
+          await saveEntry(id, cloudId, e['title'] as String, date);
+          await _db.customStatement('INSERT OR REPLACE INTO sync_entry_alias VALUES (?,?)', [cloudId,cloudId]);
+          if (e['daily'] == true) await _db.customStatement('INSERT OR IGNORE INTO sync_daily VALUES (?)', [cloudId]);
+          downloaded++;
+        }
+      }
+      return {'conflicts': conflicts, 'downloaded': downloaded, 'skipped': skipped};
+    });
+  }
+
   Future<void> deleteNotebook(String id) async {
-    await _db.customStatement('DELETE FROM notebooks WHERE id=?', [id]);
+    await _db.transaction(() async {
+      await _db.customStatement('INSERT OR IGNORE INTO sync_hidden VALUES (?)', [id]);
+      await _db.customStatement('DELETE FROM notebooks WHERE id=?', [id]);
+    });
   }
 
   Future<List<NoteEntry>> entries(String id) async =>
@@ -129,8 +188,6 @@ class SchoolStore {
     String title,
     String date,
   ) async {
-    final duplicates = (await entries(notebook)).where((e) => e.date == date && e.id != id);
-    if (duplicates.isNotEmpty) throw StateError('Für dieses Datum existiert bereits eine Mitschrift.');
     await _db.customStatement(
       'INSERT INTO entries VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,date=excluded.date',
       [id ?? _uuid.v4(), notebook, title, date],
@@ -138,7 +195,12 @@ class SchoolStore {
   }
 
   Future<void> deleteEntry(String id) async {
-    await _db.customStatement('DELETE FROM entries WHERE id=?', [id]);
+    await _db.transaction(() async {
+      final rows = await _select('SELECT cloud_id FROM sync_entry_alias WHERE local_id=?', [id]);
+      for (final r in rows) { await _db.customStatement('INSERT OR IGNORE INTO sync_hidden VALUES (?)', ['entry/${r['cloud_id']}']); }
+      await _db.customStatement('INSERT OR IGNORE INTO sync_hidden VALUES (?)', ['entry/$id']);
+      await _db.customStatement('DELETE FROM entries WHERE id=?', [id]);
+    });
   }
 
   Future<List<NotePage>> pages(String id) async => (await _select(
@@ -183,19 +245,22 @@ class _SchoolDatabase extends GeneratedDatabase {
   List<DatabaseSchemaEntity> get allSchemaEntities => const [];
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 5;
 
   Future<void> ensureManagedSchema() async {
     await customStatement(
       'CREATE TABLE IF NOT EXISTS managed_notebooks(id TEXT PRIMARY KEY REFERENCES notebooks(id) ON DELETE CASCADE,symbol TEXT NOT NULL)',
       [],
     );
+    await customStatement('CREATE TABLE IF NOT EXISTS sync_entry_alias(local_id TEXT PRIMARY KEY,cloud_id TEXT NOT NULL)', []);
+    await customStatement('CREATE TABLE IF NOT EXISTS sync_daily(id TEXT PRIMARY KEY)', []);
+    await customStatement('CREATE TABLE IF NOT EXISTS sync_hidden(id TEXT PRIMARY KEY)', []);
     await customStatement('CREATE TABLE IF NOT EXISTS no_notes(notebook_id TEXT NOT NULL REFERENCES notebooks(id) ON DELETE CASCADE,date TEXT NOT NULL,PRIMARY KEY(notebook_id,date))', []);
   }
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (m, from, to) async {
-      if (from < 3) await ensureManagedSchema();
+      if (from < 5) await ensureManagedSchema();
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys=ON', []);
