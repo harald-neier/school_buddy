@@ -7,7 +7,9 @@ import '../curriculum/curriculum.dart';
 import 'screens.dart';
 
 class DailyScreen extends StatefulWidget {
-  const DailyScreen({super.key, required this.client, required this.store, required this.verify});
+  const DailyScreen({super.key, required this.client, required this.store, required this.verify, this.missingOnly = false, this.onChanged});
+  final bool missingOnly;
+  final VoidCallback? onChanged;
   final SupabaseClient client;
   final SchoolStore store;
   final Future<bool> Function() verify;
@@ -15,8 +17,64 @@ class DailyScreen extends StatefulWidget {
 }
 class _DailyScreenState extends State<DailyScreen> {
   DateTime day = dayOnly(DateTime.now());
-  late Future<List<Map>> data = load(day);
+  late Future<List<Map>> data = missingOnly ? loadMissing() : load(day);
+  String? holiday;
   bool cached = false, opening = false;
+  bool get missingOnly => widget.missingOnly;
+  int lookback = 0;
+  String subject = '';
+  bool filtersLoaded = false;
+  Future<void> saveFilters() async {
+    final prefs = await SharedPreferences.getInstance();
+    final owner = widget.client.auth.currentUser!.id;
+    await prefs.setInt('missing_period_$owner', lookback);
+    await prefs.setString('missing_subject_$owner', subject);
+  }
+  Future<List<Map>> loadMissing() async {
+    final owner = widget.client.auth.currentUser!.id;
+    final prefs = await SharedPreferences.getInstance();
+    if (!filtersLoaded) {
+      lookback = prefs.getInt('missing_period_$owner') ?? 0;
+      subject = prefs.getString('missing_subject_$owner') ?? '';
+      filtersLoaded = true;
+    }
+    final today = dayOnly(DateTime.now());
+    final key = 'missing_year_rows_${owner}_${isoDay(today)}';
+    List rows;
+    try {
+      rows = await widget.client.rpc('sb_my_missing_candidates', params: {'end_day': isoDay(today)}).timeout(const Duration(seconds: 15)) as List;
+      if (widget.client.auth.currentUser?.id != owner) return [];
+      await prefs.setString(key, jsonEncode(rows));
+      cached = false;
+    } on PostgrestException { rethrow; } on AuthException { rethrow; } catch (_) {
+      final saved = prefs.getString(key);
+      if (saved == null) rethrow;
+      rows = jsonDecode(saved) as List;
+      cached = true;
+    }
+    final result = <Map>[];
+    for (final raw in rows) {
+      if (!mounted || widget.client.auth.currentUser?.id != owner) return [];
+      final row = Map.of(raw as Map);
+      final book = await widget.store.ensureManagedNotebook('${row['subject_id']}', '${row['year_id']}', '${row['name']} · ${row['year_name']}', subjectColor(row).value, '${row['symbol'] ?? 'book'}');
+      row['book_id'] = book.id;
+      row['page_count'] = await widget.store.dailyPageCount(book.id, '${row['date']}');
+      if (row['page_count'] == 0 && !await widget.store.noNotes(book.id, '${row['date']}')) result.add(row);
+    }
+    return result;
+  }
+  Future<void> mark(Map row, bool value) async {
+    if (opening) return;
+    setState(() => opening = true);
+    try {
+      if (!await widget.verify() || !mounted) return;
+      await widget.store.setNoNotes('${row['book_id']}', '${row['date'] ?? isoDay(day)}', value);
+      if (mounted) { refresh(); widget.onChanged?.call(); }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    } finally { if (mounted) setState(() => opening = false); }
+  }
+  void refresh() => setState(() { data = missingOnly ? loadMissing() : load(day); });
   Future<List<Map>> load(DateTime date) async {
     final owner = widget.client.auth.currentUser!.id;
     final prefs = await SharedPreferences.getInstance();
@@ -25,6 +83,11 @@ class _DailyScreenState extends State<DailyScreen> {
     try {
       final result = await widget.client.rpc('sb_my_daily_notes', params: {'target_day': isoDay(date)}).timeout(const Duration(seconds: 8));
       rows = (result as List).cast<Map>();
+      if (!missingOnly) {
+        final reason = await widget.client.rpc('sb_my_day_off', params: {'target_day': isoDay(date)}).timeout(const Duration(seconds: 8));
+        if (widget.client.auth.currentUser?.id != owner) throw StateError('Account changed');
+        await prefs.setString('holiday_$key', reason as String? ?? '');
+      }
       if (widget.client.auth.currentUser?.id != owner) throw StateError('Account changed');
       await prefs.setString(key, jsonEncode(rows));
       cached = false;
@@ -36,53 +99,79 @@ class _DailyScreenState extends State<DailyScreen> {
       rows = (jsonDecode(value) as List).cast<Map>();
       cached = true;
     }
+    if (!missingOnly && date == day) holiday = prefs.getString('holiday_$key');
     for (final row in rows) {
       if (!mounted || widget.client.auth.currentUser?.id != owner) return [];
       final book = await widget.store.ensureManagedNotebook('${row['subject_id']}', '${row['year_id']}', '${row['name']} · ${row['year_name']}', subjectColor(row).value, '${row['symbol'] ?? 'book'}');
-      final entries = await widget.store.entries(book.id);
-      final matching = entries.where((e) => e.date == isoDay(date));
-      var count = 0;
-      for (final entry in matching) { count += (await widget.store.pages(entry.id)).length; }
       row['book_id'] = book.id;
-      row['page_count'] = count;
+      row['page_count'] = await widget.store.dailyPageCount(book.id, isoDay(date));
+      row['no_notes'] = row['page_count'] == 0 && await widget.store.noNotes(book.id, isoDay(date));
     }
     return rows;
   }
-  void change(DateTime date) => setState(() { day = dayOnly(date); data = load(day); });
+  void change(DateTime date) => setState(() { day = dayOnly(date); holiday = null; data = load(day); });
   Future<void> open(Map row) async {
     if (opening) return;
     setState(() => opening = true);
     try {
       if (!await widget.verify() || !mounted) return;
-      final entry = await widget.store.ensureDailyEntry('${row['book_id']}', isoDay(day));
+      final entry = await widget.store.ensureDailyEntry('${row['book_id']}', '${row['date'] ?? isoDay(day)}');
       if (!mounted) return;
       await Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) => PageScreen(store: widget.store, entry: entry, verify: widget.verify)));
-      if (mounted) change(day);
+      if (mounted) { refresh(); widget.onChanged?.call(); }
     } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Mitschrift konnte nicht geöffnet werden: $e'))); }
     finally { if (mounted) setState(() => opening = false); }
   }
   @override Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Tagesübersicht'), actions: [IconButton(tooltip: 'Aktualisieren', onPressed: opening ? null : () => change(day), icon: const Icon(Icons.refresh))]),
+    appBar: AppBar(title: Text(missingOnly ? 'Fehlende Mitschriften' : 'Tagesübersicht'), actions: [IconButton(tooltip: 'Aktualisieren', onPressed: opening ? null : refresh, icon: const Icon(Icons.refresh))]),
     body: FutureBuilder<List<Map>>(future: data, builder: (context, snapshot) {
       final rows = snapshot.data ?? [];
+      final subjects = <String,String>{for(final row in rows) '${row['subject_id']}':'${row['name']}'};
+      final filtered = missingOnly ? rows.where((r) => (subject.isEmpty || !subjects.containsKey(subject) || r['subject_id'] == subject) && (lookback == 0 || !DateTime.parse('${r['date']}').isBefore(DateTime(day.year,day.month,day.day-lookback)))).toList() : <Map>[];
       final expected = rows.where((r) => r['expected'] == true).toList();
       final done = expected.where((r) => (r['page_count'] as int) > 0).length;
+      final skipped = expected.where((r) => r['no_notes'] == true).length;
       return ListView(padding: const EdgeInsets.all(16), children: [
-        Row(children: [IconButton(onPressed: opening ? null : () => change(DateTime(day.year,day.month,day.day-1)), icon: const Icon(Icons.chevron_left)), Expanded(child: Column(children: [Text('${weekdayName(day)}, ${displayDay(day)}', textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleLarge), Text('Kalenderwoche ${isoWeek(day)}')])), IconButton(onPressed: opening ? null : () => change(DateTime(day.year,day.month,day.day+1)), icon: const Icon(Icons.chevron_right))]),
+        if (missingOnly) ...[
+          const Text('Offene Mitschriften der vergangenen Unterrichtstage'),
+          DropdownButton<int>(value: lookback, items: [const DropdownMenuItem(value:0,child:Text('Gesamtes Schuljahr')),for (final n in [7,14,30]) DropdownMenuItem(value:n,child:Text('Letzte $n Tage'))], onChanged: opening ? null : (v) { if (v != null) {setState(() => lookback=v); saveFilters();} }),
+          DropdownButton<String>(isExpanded:true,value:subjects.containsKey(subject)?subject:'',items:[const DropdownMenuItem(value:'',child:Text('Alle Fächer')),for(final e in subjects.entries) DropdownMenuItem(value:e.key,child:Text(e.value))],onChanged:opening?null:(v){setState(()=>subject=v??'');saveFilters();}),
+        ] else ...[
+        Row(children: [IconButton(onPressed: opening ? null : () => change(DateTime(day.year,day.month,day.day-1)), icon: const Icon(Icons.chevron_left)), Expanded(child: Column(children: [Text('${weekdayName(day)}, ${displayDay(day)}', textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleLarge?.copyWith(color: day.weekday >= DateTime.saturday || (holiday?.isNotEmpty ?? false) ? Colors.red : null)), Text('Kalenderwoche ${isoWeek(day)}')])), IconButton(onPressed: opening ? null : () => change(DateTime(day.year,day.month,day.day+1)), icon: const Icon(Icons.chevron_right))]),
         TextButton(onPressed: opening ? null : () => change(DateTime.now()), child: const Text('Heute')),
+        ],
         if (snapshot.connectionState != ConnectionState.done) const Center(child: CircularProgressIndicator())
         else if (snapshot.hasError) Text('Fehler beim Tagesplan: ${snapshot.error}')
-        else ...[
+        else if (missingOnly) ...[
+          if (cached) const Text('Offline – zuletzt gespeicherte Übersicht'),
+          Text('${filtered.length} fehlende Mitschriften'),
+          if (filtered.isEmpty) const Text('Keine offenen Mitschriften im gewählten Zeitraum.'),
+          for (final row in filtered) tile(row),
+        ] else ...[
           if (cached) const Text('Offline – zuletzt gespeicherter Tagesplan'),
-          Text('$done von ${expected.length} Mitschriften erfasst', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8), LinearProgressIndicator(value: expected.isEmpty ? 0 : done / expected.length),
+          Text('${done + skipped} von ${expected.length} erledigt · $done erfasst · $skipped ohne Mitschrift', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8), LinearProgressIndicator(value: expected.isEmpty ? 0 : (done + skipped) / expected.length),
           const SizedBox(height: 16),
-          if (expected.isEmpty) Text(day.weekday >= DateTime.saturday ? 'An diesem Tag ist kein Unterricht.' : 'Keine Mitschriften erwartet.'),
+          if (day.weekday >= DateTime.saturday || (holiday?.isNotEmpty ?? false)) Padding(padding:const EdgeInsets.symmetric(vertical:20),child:Column(children:[Icon(day.weekday>=DateTime.saturday?Icons.weekend:Icons.event_busy,color:Colors.red,size:40),const SizedBox(height:8),Text(day.weekday>=DateTime.saturday?'Wochenende':holiday!,textAlign:TextAlign.center,style:Theme.of(context).textTheme.headlineSmall?.copyWith(color:Colors.red)),if(day.weekday>=DateTime.saturday && (holiday?.isNotEmpty??false)) Text(holiday!,textAlign:TextAlign.center)])),
+          if (expected.isEmpty) const Row(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(Icons.assignment_outlined,size:18),SizedBox(width:8),Flexible(child:Text('Keine Mitschrift erwartet'))]),
           for (final row in expected) tile(row),
           if (rows.any((r) => r['expected'] != true)) ...[const SizedBox(height: 16), const Text('Zusätzliche Mitschrift'), for (final row in rows.where((r) => r['expected'] != true)) tile(row)],
         ],
       ]);
     }),
   );
-  Widget tile(Map row) => Card(child: ListTile(enabled: !opening, leading: CircleAvatar(backgroundColor: subjectColor(row), child: Icon(symbols[row['symbol']] ?? Icons.book, color: Colors.white)), title: Text('${row['name']}'), subtitle: Text('${row['year_name']} · ${row['page_count']} Seiten'), trailing: Icon((row['page_count'] as int)>0 ? Icons.check_circle_outline : Icons.camera_alt_outlined), onTap: () => open(row)));
+  Widget tile(Map row) {
+    final count = row['page_count'] as int;
+    final skipped = row['no_notes'] == true;
+    final date = DateTime.parse('${row['date'] ?? isoDay(day)}');
+    return Card(child: ListTile(enabled: !opening,
+      leading: CircleAvatar(backgroundColor: subjectColor(row), child: Icon(symbols[row['symbol']] ?? Icons.book, color: Colors.white)),
+      title: Text('${row['name']}'),
+      subtitle: Text('${missingOnly ? '${weekdayName(date)}, ${displayDay(date)} · ' : ''}${row['year_name']} · ${count > 0 ? '$count Seiten' : skipped ? 'Keine Mitschrift' : 'Noch offen'}'),
+      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(count > 0 ? Icons.check_circle_outline : skipped ? Icons.remove_circle_outline : Icons.camera_alt_outlined),
+        if (count == 0 && row['expected'] == true && !date.isAfter(dayOnly(DateTime.now())))
+          PopupMenuButton<bool>(enabled: !opening, onSelected: (v) => mark(row,v), itemBuilder: (_) => [PopupMenuItem(value: !skipped, child: Text(skipped ? 'Wieder öffnen' : 'Keine Mitschrift'))]),
+      ]), onTap: () => open(row)));
+  }
 }

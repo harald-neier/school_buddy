@@ -1,3 +1,5 @@
+import 'package:flutter/services.dart' show rootBundle;
+import 'dart:convert';
 import '../notebooks/daily_screen.dart';
 import '../curriculum/curriculum.dart';
 import 'dart:async';
@@ -26,6 +28,45 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
   bool checking = false, loaded = false, offline = false, allowed = false;
   int revision = 0;
   String selected = 'daily';
+  late final Future<String> appVersion = rootBundle.loadString('pubspec.yaml').then((value) => RegExp(r'^version:\s*(\S+)', multiLine: true).firstMatch(value)?.group(1) ?? '');
+  int? missingCount;
+  bool counting = false;
+  Future<void> updateMissingCount() async {
+    if (!mounted || !allowed || counting) return;
+    final owner = widget.client.auth.currentUser?.id;
+    if (owner == null) return;
+    counting = true;
+    final store = SchoolStore(owner: owner);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final today = dayOnly(DateTime.now());
+      final key = 'missing_year_rows_${owner}_${isoDay(today)}';
+      List rows;
+      try {
+        rows = (await widget.client.rpc('sb_my_missing_candidates', params: {'end_day': isoDay(today)}).timeout(const Duration(seconds: 8))) as List;
+        await prefs.setString(key, jsonEncode(rows));
+      } on PostgrestException { rethrow; } on AuthException { rethrow; } catch (_) {
+        final saved = prefs.getString(key);
+        if (saved == null) rethrow;
+        rows = jsonDecode(saved) as List;
+      }
+      if (!mounted || !allowed || widget.client.auth.currentUser?.id != owner) return;
+      await store.open();
+      var count = 0;
+      for (final row in rows) {
+        final book = store.managedId('${row['subject_id']}', '${row['year_id']}');
+        final date = '${row['date']}';
+        if (await store.dailyPageCount(book,date) == 0 && !await store.noNotes(book,date)) count++;
+      }
+      if (mounted && allowed && widget.client.auth.currentUser?.id == owner) setState(() => missingCount = count);
+    } catch (_) { if (mounted) setState(() => missingCount = null); }
+    finally { try { await store.close(); } finally { counting = false; } }
+  }
+  Widget menuIcon((String, IconData, String) e, {Color? color}) {
+    final icon = Icon(e.$2, color: color);
+    if (e.$1 != 'missing' || (missingCount ?? 0) == 0) return icon;
+    return Stack(clipBehavior: Clip.none, children: [icon, Positioned(right: -10, top: -8, child: Container(padding: const EdgeInsets.all(3), decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle), child: Text(missingCount! > 99 ? '99+' : '$missingCount', style: const TextStyle(color: Colors.white, fontSize: 10))))]);
+  }
   GlobalKey<NavigatorState> contentKey = GlobalKey<NavigatorState>();
   Future<void>? pendingCheck;
   bool navigating = false;
@@ -39,7 +80,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
     try {
       await refresh(reloadClasses: value == 'classes');
       if (!mounted || data?['blocked'] == true) return;
-      if ((value == 'notebooks' || value == 'daily') && !allowed) value = 'classes';
+      if ((value == 'notebooks' || value == 'daily' || value == 'missing') && !allowed) value = 'classes';
       if (value == 'admin' && (offline || data?['admin'] != true)) return;
       if (value == 'classes' && offline) return;
       if (value == 'week' && (offline || !allowed)) return;
@@ -64,7 +105,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
     if (pendingCheck != null) { await pendingCheck; return; }
     final work = _refresh(reloadClasses: reloadClasses);
     pendingCheck = work;
-    try { await work; } finally { if (identical(pendingCheck, work)) pendingCheck = null; }
+    try { await work; if (mounted && allowed) unawaited(updateMissingCount()); } finally { if (identical(pendingCheck, work)) pendingCheck = null; }
   }
   Future<void> _refresh({bool reloadClasses = false}) async {
     checking = true;
@@ -81,7 +122,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
       if (!mounted || widget.client.auth.currentUser?.id != owner) return;
       setState(() {
         if (reloadClasses || offline || allowed != canOpen || data?['blocked'] != result['blocked']) revision++;
-        if ((allowed != canOpen && (selected == 'notebooks' || selected == 'daily' || selected == 'week')) || (offline && selected != 'notebooks' && selected != 'daily') || data?['blocked'] != result['blocked'] || data?['admin'] != result['admin'] || (reloadClasses && selected == 'classes' && !canOpen)) contentKey = GlobalKey<NavigatorState>();
+        if ((allowed != canOpen && (selected == 'notebooks' || selected == 'daily' || selected == 'missing' || selected == 'week')) || (offline && selected != 'notebooks' && selected != 'daily' && selected != 'missing') || data?['blocked'] != result['blocked'] || data?['admin'] != result['admin'] || (reloadClasses && selected == 'classes' && !canOpen)) contentKey = GlobalKey<NavigatorState>();
         data = result; allowed = canOpen; loaded = true; offline = false;
       });
     } on PostgrestException {
@@ -94,7 +135,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
       if (owner == null) return;
       final prefs = await SharedPreferences.getInstance();
       final canOpen = data?['blocked'] != true && await checkNotebookAccess(widget.client, owner, prefs);
-      if (mounted && widget.client.auth.currentUser?.id == owner) setState(() { if (allowed != canOpen || (!offline && selected != 'notebooks' && selected != 'daily')) contentKey = GlobalKey<NavigatorState>(); loaded = true; offline = true; allowed = canOpen; });
+      if (mounted && widget.client.auth.currentUser?.id == owner) setState(() { if (allowed != canOpen || (!offline && selected != 'notebooks' && selected != 'daily' && selected != 'missing')) contentKey = GlobalKey<NavigatorState>(); loaded = true; offline = true; allowed = canOpen; });
     } finally { checking = false; }
   }
   @override
@@ -106,9 +147,10 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
     if (!loaded) return const Center(child: CircularProgressIndicator());
     final blocked = data?['blocked'] == true;
     final admin = !blocked && !offline && data?['admin'] == true;
-    final destination = blocked ? 'blocked' : ((selected == 'notebooks' || selected == 'daily') && !allowed || selected == 'week' && (!allowed || offline)) ? 'classes' : selected == 'admin' && !admin ? 'classes' : selected;
+    final destination = blocked ? 'blocked' : ((selected == 'notebooks' || selected == 'daily' || selected == 'missing') && !allowed || selected == 'week' && (!allowed || offline)) ? 'classes' : selected == 'admin' && !admin ? 'classes' : selected;
     final entries = <(String, IconData, String)>[
       if (!blocked && allowed) ('daily', Icons.today, 'Tagesübersicht'),
+      if (!blocked && allowed) ('missing', Icons.assignment_late, 'Fehlende Mitschriften'),
       if (!blocked && allowed) ('notebooks', Icons.menu_book, 'Meine Schulhefte'),
       if (!blocked && !offline) ('classes', Icons.groups, 'Meine Klassen'),
       if (!blocked && !offline && allowed) ('week', Icons.calendar_today, 'Wochenplan'),
@@ -117,7 +159,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
     ];
     Widget page() {
       if (blocked) return const Scaffold(body: Center(child: _AccessNotice(icon: Icons.lock_outline, title: 'Dein Konto ist gesperrt', detail: 'Bitte wende dich an deine School-Buddy-Administration.')));
-      if (destination == 'daily' && allowed) return _LocalNotebooks(client: widget.client, verify: verifyNavigation, daily: true);
+      if ((destination == 'daily' || destination == 'missing') && allowed) return _LocalNotebooks(client: widget.client, verify: verifyNavigation, daily: true, missingOnly: destination == 'missing', onChanged: () => unawaited(updateMissingCount()));
       if (destination == 'notebooks' && allowed) return _LocalNotebooks(client: widget.client, verify: verifyNavigation);
       if (destination == 'week' && allowed && !offline) return MyWeekScreen(client: widget.client);
       if (destination == 'admin' && admin) return AdminScreen(client: widget.client);
@@ -126,12 +168,18 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
     }
     return LayoutBuilder(builder: (context, constraints) {
       final wide = constraints.maxWidth >= 800;
-      return Row(children: [
-        SizedBox(width: wide ? 232 : 64, child: ColoredBox(color: Theme.of(context).colorScheme.surfaceContainer, child: Column(children: [
+      final primary = entries.where((e) => e.$1 != 'admin' && e.$1 != 'account');
+      return Flex(direction: wide ? Axis.horizontal : Axis.vertical, children: [
+        if (!wide) SafeArea(bottom: false, child: ColoredBox(color: Theme.of(context).colorScheme.surfaceContainer, child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Row(children: [const SizedBox(width: 12), Image.asset('assets/school_buddy.png', width: 32, height: 32), const SizedBox(width: 8), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('School Buddy', style: TextStyle(fontWeight: FontWeight.bold)), FutureBuilder<String>(future: appVersion, builder: (context, snapshot) => Text(snapshot.data ?? '', style: Theme.of(context).textTheme.labelSmall))])), PopupMenuButton<String>(icon: const Icon(Icons.menu), onSelected: (v) { if (v == 'logout') { widget.onSignOut?.call(); } else if (v == 'refresh') { refresh(reloadClasses: true); } else { select(v); } }, itemBuilder: (_) => [for (final e in entries.where((e) => e.$1 == 'admin' || e.$1 == 'account')) PopupMenuItem(value: e.$1, child: Text(e.$3)), const PopupMenuItem(value: 'refresh', child: Text('Berechtigung aktualisieren')), const PopupMenuItem(value: 'logout', child: Text('Abmelden'))])]),
+          if (primary.isNotEmpty) SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [for (final e in primary) IconButton(tooltip: e.$3, isSelected: destination == e.$1, selectedIcon: menuIcon(e, color: Theme.of(context).colorScheme.primary), icon: menuIcon(e), onPressed: () => select(e.$1))])),
+        ]))),
+        if (wide) SizedBox(width: 232, child: ColoredBox(color: Theme.of(context).colorScheme.surfaceContainer, child: Column(children: [
           Padding(padding: const EdgeInsets.symmetric(vertical: 16), child: Image.asset('assets/school_buddy.png', width: 40, height: 40)),
           if (wide) const Text('School Buddy', style: TextStyle(fontWeight: FontWeight.bold)),
+          FutureBuilder<String>(future: appVersion, builder: (context, snapshot) => Text(snapshot.data ?? '', style: Theme.of(context).textTheme.labelSmall, textAlign: TextAlign.center)),
           const SizedBox(height: 12),
-          Expanded(child: ListView(children: [for (final e in entries) if (wide) ListTile(selected: destination == e.$1, leading: Icon(e.$2), title: Text(e.$3), onTap: () => select(e.$1)) else Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: IconButton(tooltip: e.$3, isSelected: destination == e.$1, selectedIcon: Icon(e.$2, color: Theme.of(context).colorScheme.primary), icon: Icon(e.$2), onPressed: () => select(e.$1)))])),
+          Expanded(child: ListView(children: [for (final e in entries) if (wide) ListTile(selected: destination == e.$1, leading: menuIcon(e), title: Text(e.$3), onTap: () => select(e.$1)) else Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: IconButton(tooltip: e.$3, isSelected: destination == e.$1, selectedIcon: menuIcon(e, color: Theme.of(context).colorScheme.primary), icon: menuIcon(e), onPressed: () => select(e.$1)))])),
           if (wide) Padding(padding: const EdgeInsets.all(12), child: Text(displayName(widget.client.auth.currentUser), overflow: TextOverflow.ellipsis)),
           IconButton(tooltip: 'Berechtigung aktualisieren', onPressed: () => refresh(reloadClasses: true), icon: const Icon(Icons.refresh)),
           IconButton(tooltip: 'Abmelden', onPressed: widget.onSignOut, icon: const Icon(Icons.logout)),
@@ -208,8 +256,9 @@ class _AccessNotice extends StatelessWidget {
 }
 
 class _LocalNotebooks extends StatefulWidget {
-  const _LocalNotebooks({required this.client, required this.verify, this.daily = false});
-  final bool daily;
+  const _LocalNotebooks({required this.client, required this.verify, this.daily = false, this.missingOnly = false, this.onChanged});
+  final bool daily, missingOnly;
+  final VoidCallback? onChanged;
   final Future<bool> Function() verify;
   final SupabaseClient client;
   @override State<_LocalNotebooks> createState() => _LocalNotebooksState();
@@ -239,7 +288,7 @@ class _LocalNotebooksState extends State<_LocalNotebooks> {
   @override Widget build(BuildContext context) => FutureBuilder<void>(future: ready, builder: (context, snapshot) {
     if (snapshot.hasError) return const Center(child: Text('Schulhefte konnten nicht geöffnet werden.'));
     if (snapshot.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
-    return widget.daily ? DailyScreen(client: widget.client, store: store, verify: widget.verify) : NotebookScreen(store: store, verify: widget.verify);
+    return widget.daily ? DailyScreen(client: widget.client, store: store, verify: widget.verify, missingOnly: widget.missingOnly, onChanged: widget.onChanged) : NotebookScreen(store: store, verify: widget.verify);
   });
 }
 

@@ -90,6 +90,22 @@ class SchoolStore {
     });
   }
 
+  Future<bool> noNotes(String book, String date) async =>
+      (await _select('SELECT notebook_id FROM no_notes WHERE notebook_id=? AND date=?', [book,date])).isNotEmpty;
+  Future<void> setNoNotes(String book, String date, bool value) async {
+    await _db.transaction(() async {
+      if (value) {
+        final existing = await _select('SELECT p.id FROM pages p JOIN entries e ON e.id=p.entry_id WHERE e.notebook_id=? AND e.date=? LIMIT 1', [book,date]);
+        if (existing.isNotEmpty) throw StateError('Es sind bereits Seiten vorhanden.');
+        await _db.customStatement('INSERT OR IGNORE INTO no_notes(notebook_id,date) VALUES (?,?)', [book,date]);
+      } else {
+        await _db.customStatement('DELETE FROM no_notes WHERE notebook_id=? AND date=?', [book,date]);
+      }
+    });
+  }
+  Future<int> dailyPageCount(String book, String date) async =>
+      (await _select('SELECT COUNT(*) AS n FROM pages p JOIN entries e ON e.id=p.entry_id WHERE e.notebook_id=? AND e.date=?', [book,date])).first['n'] as int;
+
   Future<void> deleteNotebook(String id) async {
     await _db.customStatement('DELETE FROM notebooks WHERE id=?', [id]);
   }
@@ -130,10 +146,13 @@ class SchoolStore {
     [id],
   )).map((r) => NotePage(r['id'] as String, r['bytes'] as Uint8List)).toList();
   Future<void> addPage(String entry, Uint8List bytes) async {
+    await _db.transaction(() async {
     await _db.customStatement(
       'INSERT INTO pages SELECT ?,?,?,COALESCE(MAX(position),-1)+1 FROM pages WHERE entry_id=?',
       [_uuid.v4(), entry, bytes, entry],
     );
+    await _db.customStatement('DELETE FROM no_notes WHERE EXISTS (SELECT 1 FROM entries e WHERE e.id=? AND e.notebook_id=no_notes.notebook_id AND e.date=no_notes.date)', [entry]);
+    });
   }
 
   Future<void> deletePage(String id) async {
@@ -164,18 +183,19 @@ class _SchoolDatabase extends GeneratedDatabase {
   List<DatabaseSchemaEntity> get allSchemaEntities => const [];
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   Future<void> ensureManagedSchema() async {
     await customStatement(
       'CREATE TABLE IF NOT EXISTS managed_notebooks(id TEXT PRIMARY KEY REFERENCES notebooks(id) ON DELETE CASCADE,symbol TEXT NOT NULL)',
       [],
     );
+    await customStatement('CREATE TABLE IF NOT EXISTS no_notes(notebook_id TEXT NOT NULL REFERENCES notebooks(id) ON DELETE CASCADE,date TEXT NOT NULL,PRIMARY KEY(notebook_id,date))', []);
   }
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (m, from, to) async {
-      if (from < 2) await ensureManagedSchema();
+      if (from < 3) await ensureManagedSchema();
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys=ON', []);
