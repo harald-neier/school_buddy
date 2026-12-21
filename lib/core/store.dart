@@ -204,7 +204,7 @@ class SchoolStore {
   }
 
   Future<List<NotePage>> pages(String id) async => (await _select(
-    'SELECT id,bytes FROM pages WHERE entry_id=? ORDER BY position',
+    'SELECT id,bytes FROM pages WHERE entry_id=? ORDER BY position,id',
     [id],
   )).map((r) => NotePage(r['id'] as String, r['bytes'] as Uint8List)).toList();
   Future<void> addPage(String entry, Uint8List bytes) async {
@@ -217,8 +217,33 @@ class SchoolStore {
     });
   }
 
+  Future<List<Map<String, Object?>>> pageManifest() => _select(
+    'SELECT p.id,p.position,a.cloud_id FROM pages p JOIN sync_entry_alias a ON a.local_id=p.entry_id', []);
+  Future<Uint8List?> pageBytes(String id) async {
+    final rows = await _select('SELECT bytes FROM pages WHERE id=?', [id]);
+    return rows.isEmpty ? null : rows.first['bytes'] as Uint8List;
+  }
+  Future<bool> importCloudPage(String id, String cloudEntry, int position, Uint8List bytes) async {
+    return _db.transaction(() async {
+      if ((await _select('SELECT id FROM pages WHERE id=? UNION SELECT id FROM sync_hidden WHERE id=?', [id,'page/$id'])).isNotEmpty) return false;
+      final parents = await _select('SELECT e.id FROM entries e JOIN sync_entry_alias a ON a.local_id=e.id WHERE a.cloud_id=? ORDER BY e.id LIMIT 2', [cloudEntry]);
+      if (parents.length != 1) return false;
+      final entry = parents.first['id'] as String;
+      await _db.customStatement('INSERT INTO pages(id,entry_id,bytes,position) VALUES (?,?,?,?)', [id,entry,bytes,position]);
+      await _db.customStatement('DELETE FROM no_notes WHERE EXISTS (SELECT 1 FROM entries e WHERE e.id=? AND e.notebook_id=no_notes.notebook_id AND e.date=no_notes.date)', [entry]);
+      return true;
+    });
+  }
+  Future<bool> canImportCloudPage(String id, String cloudEntry) async {
+    if ((await _select('SELECT id FROM pages WHERE id=? UNION SELECT id FROM sync_hidden WHERE id=?', [id,'page/$id'])).isNotEmpty) return false;
+    return (await _select('SELECT e.id FROM entries e JOIN sync_entry_alias a ON a.local_id=e.id WHERE a.cloud_id=? LIMIT 2', [cloudEntry])).length == 1;
+  }
+
   Future<void> deletePage(String id) async {
-    await _db.customStatement('DELETE FROM pages WHERE id=?', [id]);
+    await _db.transaction(() async {
+      await _db.customStatement('INSERT OR IGNORE INTO sync_hidden VALUES (?)', ['page/$id']);
+      await _db.customStatement('DELETE FROM pages WHERE id=?', [id]);
+    });
   }
 
   Future<void> reorder(List<NotePage> pages) async {
