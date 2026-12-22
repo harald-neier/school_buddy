@@ -85,6 +85,22 @@ class _DailyScreenState extends State<DailyScreen> {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
     } finally { if (mounted) setState(() => opening = false); }
   }
+  Future<void> chooseExtra(List<Map> extras) async {
+    if (opening) return;
+    final available = extras.where((r) => (r['page_count'] as int) == 0).toList();
+    if (available.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Keine weiteren Fächer im gültigen Wochenplan verfügbar.')));
+      return;
+    }
+    final selected = await showDialog<Map>(context: context, builder: (ctx) => SimpleDialog(
+      title: const Text('Zusätzliche Mitschrift'),
+      children: [for (final row in available) SimpleDialogOption(
+        onPressed: () => Navigator.pop(ctx, row),
+        child: ListTile(leading: Icon(symbols[row['symbol']] ?? Icons.book, color: subjectColor(row)), title: Text('${row['name']}'), subtitle: Text('${row['year_name']}')),
+      )],
+    ));
+    if (selected != null && mounted) await open(selected);
+  }
   void refresh() => setState(() { data = missingOnly ? loadMissing() : load(day); });
   Future<List<Map>> load(DateTime date) async {
     final owner = widget.client.auth.currentUser!.id;
@@ -142,6 +158,12 @@ class _DailyScreenState extends State<DailyScreen> {
       final subjects = <String,String>{for(final row in rows) '${row['subject_id']}':'${row['name']}'};
       final filtered = missingOnly ? rows.where((r) => (subject.isEmpty || !subjects.containsKey(subject) || r['subject_id'] == subject) && (lookback == 0 || !DateTime.parse('${r['date']}').isBefore(DateTime(day.year,day.month,day.day-lookback)))).toList() : <Map>[];
       final expected = rows.where((r) => r['expected'] == true).toList();
+      bool scheduled(Map r) => r['scheduled'] == true || r['expected'] == true;
+      bool completed(Map r) => (r['page_count'] as int) > 0 || (r['expected'] == true && r['no_notes'] == true);
+      final pending = expected.where((r) => !completed(r)).toList();
+      final optional = rows.where((r) => scheduled(r) && r['expected'] != true && !completed(r)).toList();
+      final finished = rows.where((r) => scheduled(r) && completed(r)).toList();
+      final extras = rows.where((r) => !scheduled(r)).toList();
       final done = expected.where((r) => (r['page_count'] as int) > 0).length;
       final skipped = expected.where((r) => r['no_notes'] == true).length;
       return ListView(padding: const EdgeInsets.all(16), children: [
@@ -154,7 +176,7 @@ class _DailyScreenState extends State<DailyScreen> {
         TextButton(onPressed: opening ? null : () => change(DateTime.now()), child: const Text('Heute')),
         ],
         if (snapshot.connectionState != ConnectionState.done) const Center(child: CircularProgressIndicator())
-        else if (snapshot.hasError) Text('Fehler beim Tagesplan: ${snapshot.error}')
+        else if (snapshot.hasError) Column(children: [const Text('Tagesplan konnte nicht geladen werden.'), TextButton(onPressed: refresh, child: const Text('Erneut versuchen'))])
         else if (missingOnly) ...[
           if (cached) const Text('Offline – zuletzt gespeicherte Übersicht'),
           Text('${filtered.length} fehlende Mitschriften'),
@@ -167,20 +189,30 @@ class _DailyScreenState extends State<DailyScreen> {
           const SizedBox(height: 16),
           if (day.weekday >= DateTime.saturday || (holiday?.isNotEmpty ?? false)) Padding(padding:const EdgeInsets.symmetric(vertical:20),child:Column(children:[Icon(day.weekday>=DateTime.saturday?Icons.weekend:Icons.event_busy,color:Colors.red,size:40),const SizedBox(height:8),Text(day.weekday>=DateTime.saturday?'Wochenende':holiday!,textAlign:TextAlign.center,style:Theme.of(context).textTheme.headlineSmall?.copyWith(color:Colors.red)),if(day.weekday>=DateTime.saturday && (holiday?.isNotEmpty??false)) Text(holiday!,textAlign:TextAlign.center)])),
           if (expected.isEmpty) const Row(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(Icons.assignment_outlined,size:18),SizedBox(width:8),Flexible(child:Text('Keine Mitschrift erwartet'))]),
-          for (final row in expected) tile(row),
-          if (rows.any((r) => r['expected'] != true)) ...[const SizedBox(height: 16), const Text('Zusätzliche Mitschrift'), for (final row in rows.where((r) => r['expected'] != true)) tile(row)],
+          if (pending.isNotEmpty) ...section('Offene Mitschriften', pending),
+          if (optional.isNotEmpty) ...section('Optionale Mitschriften', optional),
+          if (finished.isNotEmpty) ...section('Erledigte Mitschriften', finished),
+          ...section('Zusätzliche Mitschriften', extras.where((r) => (r['page_count'] as int) > 0).toList()),
+          OutlinedButton.icon(onPressed: opening ? null : () => chooseExtra(extras), icon: const Icon(Icons.add), label: const Text('Zusätzliche Mitschrift hinzufügen')),
+          if (extras.isEmpty) const Text('Keine weiteren Fächer im Wochenplan verfügbar.'),
         ],
       ]);
     }),
   );
+  List<Widget> section(String title, List<Map> rows) => [
+    const SizedBox(height: 16),
+    Text('$title (${rows.length})', style: Theme.of(context).textTheme.titleMedium),
+    const SizedBox(height: 6),
+    for (final row in rows) tile(row),
+  ];
   Widget tile(Map row) {
     final count = row['page_count'] as int;
-    final skipped = row['no_notes'] == true;
+    final skipped = row['expected'] == true && row['no_notes'] == true;
     final date = DateTime.parse('${row['date'] ?? isoDay(day)}');
     return Card(child: ListTile(enabled: !opening,
       leading: CircleAvatar(backgroundColor: subjectColor(row), child: Icon(symbols[row['symbol']] ?? Icons.book, color: Colors.white)),
       title: Text('${row['name']}'),
-      subtitle: Text('${missingOnly ? '${weekdayName(date)}, ${displayDay(date)} · ' : ''}${row['year_name']} · ${count > 0 ? '$count Seiten' : skipped ? 'Keine Mitschrift' : 'Noch offen'}'),
+      subtitle: Text('${missingOnly ? '${weekdayName(date)}, ${displayDay(date)} · ' : ''}${row['year_name']} · ${count > 0 ? '$count Seiten' : skipped ? 'Keine Mitschrift' : row['expected'] == true ? 'Noch offen' : row['scheduled'] == true ? 'Mitschrift optional' : 'Zusätzliche Mitschrift'}'),
       trailing: Row(mainAxisSize: MainAxisSize.min, children: [
         Icon(count > 0 ? Icons.check_circle_outline : skipped ? Icons.remove_circle_outline : Icons.camera_alt_outlined),
         if (count == 0 && row['expected'] == true && !date.isAfter(dayOnly(DateTime.now())))

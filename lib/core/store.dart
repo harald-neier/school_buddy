@@ -24,19 +24,44 @@ class NotePage {
 }
 
 class SchoolStore {
-  SchoolStore({this.owner}) : _db = _SchoolDatabase(driftDatabase(
-    name: owner == null ? 'school_buddy' : 'school_buddy_$owner',
-    web: DriftWebOptions(
-      sqlite3Wasm: Uri.base.resolve('sqlite3.wasm'),
-      driftWorker: Uri.base.resolve('drift_worker.js'),
-    ),
-  ));
+  SchoolStore({this.owner}) : _shared = _acquire(owner);
   final String? owner;
   static final _cloudEvents = StreamController<String>.broadcast();
   static void cloudChanges(String owner) => _cloudEvents.add(owner);
   Stream<String> get cloudUpdates => _cloudEvents.stream.where((id) => id == owner);
-  final _SchoolDatabase _db;
-  Future<void> close() => _db.close();
+  static final _connections = <String?, _SharedDatabase>{};
+  static final _closing = <String?, Future<void>>{};
+  static _SharedDatabase _acquire(String? owner) {
+    final existing = _connections[owner];
+    if (existing != null) { existing.users++; return existing; }
+    final previous = _closing[owner];
+    final shared = _SharedDatabase(_SchoolDatabase(LazyDatabase(() async {
+      if (previous != null) await previous;
+      return driftDatabase(
+        name: owner == null ? 'school_buddy' : 'school_buddy_$owner',
+        web: DriftWebOptions(
+          sqlite3Wasm: Uri.base.resolve('sqlite3.wasm'),
+          driftWorker: Uri.base.resolve('drift_worker.js'),
+        ),
+      );
+    })));
+    _connections[owner] = shared;
+    return shared;
+  }
+  final _SharedDatabase _shared;
+  _SchoolDatabase get _db => _shared.db;
+  bool _closed = false;
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    if (--_shared.users != 0) return;
+    _connections.remove(owner);
+    final closing = _shared.db.close();
+    _closing[owner] = closing;
+    try { await closing; } finally {
+      if (identical(_closing[owner], closing)) _closing.remove(owner);
+    }
+  }
   final _uuid = const Uuid();
   Future<void> open() async {
     await _db.customSelect('SELECT 1').get();
@@ -105,9 +130,9 @@ class SchoolStore {
       if (id != base && !recreate && (await _select('SELECT id FROM notebooks WHERE id=?', [id])).isEmpty) {
         return Notebook(id, name, color, symbol);
       }
-      final existing = await _select('SELECT name,color FROM notebooks WHERE id=?', [id]);
+      final existing = await _select('SELECT n.name,n.color,m.symbol FROM notebooks n LEFT JOIN managed_notebooks m ON m.id=n.id WHERE n.id=?', [id]);
       if (existing.isEmpty) await saveNotebook(id, name, color);
-      await _db.customStatement('INSERT INTO managed_notebooks(id,symbol) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET symbol=excluded.symbol', [id,symbol]);
+      if (existing.isEmpty || existing.first['symbol'] != symbol) await _db.customStatement('INSERT INTO managed_notebooks(id,symbol) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET symbol=excluded.symbol', [id,symbol]);
       return Notebook(id, existing.isEmpty ? name : existing.first['name'] as String, existing.isEmpty ? color : existing.first['color'] as int, symbol);
     });
   }
@@ -390,6 +415,12 @@ class SchoolStore {
   }
 }
 
+class _SharedDatabase {
+  _SharedDatabase(this.db);
+  final _SchoolDatabase db;
+  int users = 1;
+}
+
 class _SchoolDatabase extends GeneratedDatabase {
   _SchoolDatabase(QueryExecutor executor) : super(executor);
 
@@ -419,6 +450,7 @@ class _SchoolDatabase extends GeneratedDatabase {
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys=ON', []);
+      await customStatement('PRAGMA busy_timeout=5000', []);
       await customStatement(
         'CREATE TABLE IF NOT EXISTS notebooks(id TEXT PRIMARY KEY,name TEXT NOT NULL,color INTEGER NOT NULL)',
         [],
