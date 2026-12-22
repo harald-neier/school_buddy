@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/store.dart';
+import '../../core/diagnostics.dart';
 import '../curriculum/curriculum.dart';
 import 'screens.dart';
 
@@ -62,18 +63,23 @@ class _DailyScreenState extends State<DailyScreen> {
       if (!mounted || widget.client.auth.currentUser?.id != owner) return [];
       final row = Map.of(raw as Map);
       final book = await widget.store.ensureManagedNotebook('${row['subject_id']}', '${row['year_id']}', '${row['name']} · ${row['year_name']}', subjectColor(row).value, '${row['symbol'] ?? 'book'}');
+      if (await widget.store.isHidden(book.id)) continue;
       row['book_id'] = book.id;
       row['page_count'] = await widget.store.dailyPageCount(book.id, '${row['date']}');
       if (row['page_count'] == 0 && !await widget.store.noNotes(book.id, '${row['date']}')) result.add(row);
     }
     return result;
   }
+  Future<Notebook> bookForCapture(Map row) => widget.store.ensureManagedNotebook(
+    '${row['subject_id']}', '${row['year_id']}', '${row['name']} · ${row['year_name']}',
+    subjectColor(row).value, '${row['symbol'] ?? 'book'}', recreate: true);
   Future<void> mark(Map row, bool value) async {
     if (opening) return;
     setState(() => opening = true);
     try {
       if (!await widget.verify() || !mounted) return;
-      await widget.store.setNoNotes('${row['book_id']}', '${row['date'] ?? isoDay(day)}', value);
+      final book = await bookForCapture(row);
+      await widget.store.setNoNotes(book.id, '${row['date'] ?? isoDay(day)}', value);
       if (mounted) { refresh(); widget.onChanged?.call(); }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
@@ -108,11 +114,12 @@ class _DailyScreenState extends State<DailyScreen> {
     for (final row in rows) {
       if (!mounted || widget.client.auth.currentUser?.id != owner) return [];
       final book = await widget.store.ensureManagedNotebook('${row['subject_id']}', '${row['year_id']}', '${row['name']} · ${row['year_name']}', subjectColor(row).value, '${row['symbol'] ?? 'book'}');
+      if (await widget.store.isHidden(book.id)) continue;
       row['book_id'] = book.id;
       row['page_count'] = await widget.store.dailyPageCount(book.id, isoDay(date));
       row['no_notes'] = row['page_count'] == 0 && await widget.store.noNotes(book.id, isoDay(date));
     }
-    return rows;
+    return rows.where((row) => row['book_id'] != null).toList();
   }
   void change(DateTime date) => setState(() { day = dayOnly(date); holiday = null; data = load(day); });
   Future<void> open(Map row) async {
@@ -120,11 +127,12 @@ class _DailyScreenState extends State<DailyScreen> {
     setState(() => opening = true);
     try {
       if (!await widget.verify() || !mounted) return;
-      final entry = await widget.store.ensureDailyEntry('${row['book_id']}', '${row['date'] ?? isoDay(day)}');
+      final book = await bookForCapture(row);
+      final entry = await widget.store.ensureDailyEntry(book.id, '${row['date'] ?? isoDay(day)}');
       if (!mounted) return;
       await Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) => PageScreen(store: widget.store, entry: entry, verify: widget.verify)));
       if (mounted) { refresh(); widget.onChanged?.call(); }
-    } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Mitschrift konnte nicht geöffnet werden: $e'))); }
+    } catch (e, stack) { await Diagnostics.record(widget.store.owner, 'Tagesmitschrift öffnen', e, stack); if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Mitschrift konnte nicht geöffnet werden: $e'))); }
     finally { if (mounted) setState(() => opening = false); }
   }
   @override Widget build(BuildContext context) => Scaffold(

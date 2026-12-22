@@ -1,3 +1,4 @@
+import '../account/diagnostics_screen.dart';
 import '../notebooks/metadata_sync.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'dart:convert';
@@ -60,7 +61,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
       await store.open();
       var count = 0;
       for (final row in rows) {
-        final book = store.managedId('${row['subject_id']}', '${row['year_id']}');
+        final book = await store.nextLiveId(store.managedId('${row['subject_id']}', '${row['year_id']}'));
         final date = '${row['date']}';
         if (await store.dailyPageCount(book,date) == 0 && !await store.noNotes(book,date)) count++;
       }
@@ -171,7 +172,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
       if (destination == 'notebooks' && allowed) return _LocalNotebooks(client: widget.client, verify: verifyNavigation);
       if (destination == 'week' && allowed && !offline) return MyWeekScreen(client: widget.client);
       if (destination == 'admin' && admin) return AdminScreen(client: widget.client);
-      if (destination == 'account') return Scaffold(appBar: AppBar(title: const Text('Einstellungen')), body: ListView(padding: const EdgeInsets.all(24), children: [_ProfileEditor(client: widget.client, onSaved: () => setState(() {})), if (allowed) MetadataSync(controller: syncController, online: !offline), if (admin) OutlinedButton(onPressed: () => contentKey.currentState?.push(MaterialPageRoute<void>(builder: (_) => StorageScreen(client: widget.client))), child: const Text('Cloud-Bildspeicher testen'))]));
+      if (destination == 'account') return Scaffold(appBar: AppBar(title: const Text('Einstellungen')), body: ListView(padding: const EdgeInsets.all(24), children: [_ProfileEditor(client: widget.client, onSaved: () => setState(() {})), if (allowed) MetadataSync(controller: syncController, online: !offline), OutlinedButton(onPressed: () => contentKey.currentState?.push(MaterialPageRoute<void>(builder: (_) => DiagnosticsScreen(owner: syncController.owner))), child: const Text('Diagnose und Fehlerprotokoll')), if (admin) OutlinedButton(onPressed: () => contentKey.currentState?.push(MaterialPageRoute<void>(builder: (_) => StorageScreen(client: widget.client))), child: const Text('Cloud-Bildspeicher testen'))]));
       return Scaffold(appBar: AppBar(title: const Text('Meine Klassen')), body: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 650), child: ListView(padding: const EdgeInsets.all(24), children: [if (!offline) MyClasses(client: widget.client, key: ValueKey(revision), onJoined: () => refresh(reloadClasses: true)), if (!allowed) Text(offline ? 'Offline – bitte online prüfen.' : 'Für Schulhefte benötigst du eine aktive Klassenzugehörigkeit.'), if (!allowed || offline) TextButton(onPressed: () => refresh(reloadClasses: true), child: const Text('Berechtigung aktualisieren'))]))));
     }
     return LayoutBuilder(builder: (context, constraints) {
@@ -286,7 +287,7 @@ class _LocalNotebooksState extends State<_LocalNotebooks> {
       for (final row in (result as List).cast<Map>()) {
         if (!mounted || widget.client.auth.currentUser?.id != owner) return;
         final subject = '${row['subject_id']}', year = '${row['year_id']}';
-        if (existing.contains(store.managedId(subject, year))) {
+        if (existing.contains(await store.nextLiveId(store.managedId(subject, year)))) {
           await store.ensureManagedNotebook(subject, year, '${row['name']} · ${row['year_name']}', subjectColor(row).value, '${row['symbol'] ?? 'book'}');
         }
       }
