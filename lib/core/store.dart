@@ -362,13 +362,21 @@ class SchoolStore {
     'SELECT id,bytes FROM pages WHERE entry_id=? ORDER BY position,id',
     [id],
   )).map((r) => NotePage(r['id'] as String, r['bytes'] as Uint8List)).toList();
-  Future<void> addPage(String entry, Uint8List bytes) async {
-    await _transaction('addPage', () async {
-    await _db.customStatement(
-      'INSERT INTO pages SELECT ?,?,?,COALESCE(MAX(position),-1)+1 FROM pages WHERE entry_id=?',
-      [_uuid.v4(), entry, bytes, entry],
-    );
-    await _db.customStatement('DELETE FROM no_notes WHERE EXISTS (SELECT 1 FROM entries e WHERE e.id=? AND e.notebook_id=no_notes.notebook_id AND e.date=no_notes.date)', [entry]);
+  Future<void> addPage(String entry, Uint8List bytes) => addPages(entry, [bytes]);
+
+  Future<void> addPages(String entry, List<Uint8List> images) async {
+    if (images.isEmpty) return;
+    await _transaction('addPages', () async {
+      if ((await _select('SELECT id FROM entries WHERE id=?', [entry])).isEmpty) {
+        throw StateError('Mitschrift nicht mehr vorhanden');
+      }
+      for (final bytes in images) {
+        await _db.customStatement(
+          'INSERT INTO pages SELECT ?,?,?,COALESCE(MAX(position),-1)+1 FROM pages WHERE entry_id=?',
+          [_uuid.v4(), entry, bytes, entry],
+        );
+      }
+      await _db.customStatement('DELETE FROM no_notes WHERE EXISTS (SELECT 1 FROM entries e WHERE e.id=? AND e.notebook_id=no_notes.notebook_id AND e.date=no_notes.date)', [entry]);
     });
   }
 

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'dart:typed_data';
 
 import '../../core/store.dart';
+import '../../core/diagnostics.dart';
 import '../curriculum/curriculum.dart' show symbols;
 
 
@@ -453,35 +454,33 @@ class _PageScreenState extends State<PageScreen> {
   bool busy = false;
   void refresh() => setState(() => data = widget.store.pages(widget.entry.id));
   Future<void> scan() async {
+    if (busy) return;
     setState(() => busy = true);
     try {
+      if (widget.verify != null && !await widget.verify!()) return;
+      if (!mounted) return;
       final pages = await const MethodChannel('at.schoolbuddy/document_scanner')
           .invokeListMethod<Uint8List>('scan');
-      if (pages == null) return;
-      for (final bytes in pages) {
-        if (bytes.length > 20 * 1024 * 1024) {
-          throw Exception('Datei zu groß (max. 20 MB)');
-        }
+      if (!mounted || pages == null || pages.isEmpty) return;
+      if (pages.any((bytes) => bytes.isEmpty || bytes.length > 20 * 1024 * 1024)) {
+        throw StateError('Ungültige Seitengröße');
       }
-      for (final bytes in pages) {
-        await widget.store.addPage(widget.entry.id, bytes);
-      }
-    } catch (e) {
-      debugPrint('Scannerfehler: $e');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Scanner nicht verfügbar. Bitte erneut versuchen oder Foto verwenden.',
-            ),
-          ),
-        );
-      }
+      final selected = await Navigator.push<List<Uint8List>>(context,
+        MaterialPageRoute(builder: (_) => _ScanPreview(images: pages)));
+      if (!mounted || selected == null || selected.isEmpty) return;
+      if (widget.verify != null && !await widget.verify!()) return;
+      if (!mounted) return;
+      await widget.store.addPages(widget.entry.id, selected);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${selected.length} Scan-Seiten gespeichert.')));
+    } catch (e, stack) {
+      await Diagnostics.record(widget.store.owner, 'documentScan', e, stack);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e is PlatformException
+          ? 'Scanner nicht verfügbar. Beim ersten Start kann Internet erforderlich sein. Bitte erneut versuchen oder Foto verwenden.'
+          : 'Scan konnte nicht gespeichert werden. Bitte erneut versuchen.')));
     } finally {
-      if (mounted) {
-        setState(() => busy = false);
-        refresh();
-      }
+      if (mounted) setState(() { busy = false; data = widget.store.pages(widget.entry.id); });
     }
   }
 
@@ -592,6 +591,44 @@ class _PageScreenState extends State<PageScreen> {
         );
       },
     ),
+  );
+}
+
+class _ScanPreview extends StatefulWidget {
+  const _ScanPreview({required this.images});
+  final List<Uint8List> images;
+  @override
+  State<_ScanPreview> createState() => _ScanPreviewState();
+}
+
+class _ScanPreviewState extends State<_ScanPreview> {
+  late final List<Uint8List> images = [...widget.images];
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text('Scan-Vorschau (${images.length})')),
+    body: ListView.builder(
+      padding: const EdgeInsets.all(12),
+      itemCount: images.length,
+      itemBuilder: (context, i) => Card(child: Column(children: [
+        SizedBox(height: 340, width: double.infinity,
+          child: Image.memory(images[i], fit: BoxFit.contain, cacheWidth: 1000)),
+        Text('Seite ${i + 1}'),
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          IconButton(tooltip: 'Nach oben', icon: const Icon(Icons.arrow_upward),
+            onPressed: i == 0 ? null : () => setState(() { images.insert(i - 1, images.removeAt(i)); })),
+          IconButton(tooltip: 'Nach unten', icon: const Icon(Icons.arrow_downward),
+            onPressed: i == images.length - 1 ? null : () => setState(() { images.insert(i + 1, images.removeAt(i)); })),
+          IconButton(tooltip: 'Entfernen', icon: const Icon(Icons.delete_outline),
+            onPressed: () => setState(() { images.removeAt(i); })),
+        ]),
+      ])),
+    ),
+    bottomNavigationBar: SafeArea(child: Padding(padding: const EdgeInsets.all(12),
+      child: Wrap(alignment: WrapAlignment.center, spacing: 12, children: [
+        OutlinedButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen')),
+        FilledButton(onPressed: images.isEmpty ? null : () => Navigator.pop(context, images),
+          child: Text('${images.length} Seiten speichern')),
+      ]))),
   );
 }
 

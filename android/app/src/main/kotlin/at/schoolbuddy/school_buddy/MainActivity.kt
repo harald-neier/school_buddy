@@ -65,9 +65,11 @@ class MainActivity : FlutterActivity() {
             result.success(null)
             return
         }
+        Thread {
         try {
             val pages = GmsDocumentScanningResult.fromActivityResultIntent(data)?.pages
                 ?: throw IllegalStateException("Keine Scan-Seiten erhalten")
+            var batchBytes = 0L
             val images = pages.map { page ->
                 contentResolver.openInputStream(page.imageUri)?.use { stream ->
                     val output = java.io.ByteArrayOutputStream()
@@ -78,15 +80,20 @@ class MainActivity : FlutterActivity() {
                         if (count < 0) break
                         total += count
                         require(total <= 20 * 1024 * 1024) { "Scan-Seite zu groß (max. 20 MB)" }
+                        batchBytes += count
+                        require(batchBytes <= 50L * 1024 * 1024) { "Scan insgesamt zu groß" }
                         output.write(buffer, 0, count)
                     }
                     output.toByteArray()
                 } ?: throw IllegalStateException("Scan-Seite nicht lesbar")
             }
-            pending = null
-            result.success(images)
+            runOnUiThread {
+                pending = null
+                result.success(images)
+            }
         } catch (e: Exception) {
-            fail(e)
+            runOnUiThread { fail(e) }
         }
+        }.start()
     }
 }
