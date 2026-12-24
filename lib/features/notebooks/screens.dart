@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'dart:typed_data';
 
 import '../../core/store.dart';
+import 'page_editor.dart';
 import '../../core/diagnostics.dart';
 import '../curriculum/curriculum.dart' show symbols;
 
@@ -465,20 +466,73 @@ class _PageScreenState extends State<PageScreen> {
       if (pages.any((bytes) => bytes.isEmpty || bytes.length > 20 * 1024 * 1024)) {
         throw StateError('Ungültige Seitengröße');
       }
-      final selected = await Navigator.push<List<Uint8List>>(context,
-        MaterialPageRoute(builder: (_) => _ScanPreview(images: pages)));
-      if (!mounted || selected == null || selected.isEmpty) return;
-      if (widget.verify != null && !await widget.verify!()) return;
-      if (!mounted) return;
-      await widget.store.addPages(widget.entry.id, selected);
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${selected.length} Scan-Seiten gespeichert.')));
+      final count = await Navigator.push<int>(context,
+        MaterialPageRoute(builder: (_) => _ScanPreview(
+          images: pages, date: widget.entry.date,
+          onSave: (drafts) async {
+            if (widget.verify != null && !await widget.verify!()) {
+              throw StateError('Keine Berechtigung zum Speichern.');
+            }
+            if (!mounted) throw StateError('Mitschrift nicht mehr geöffnet.');
+            await widget.store.saveEditedScan(widget.entry.id, widget.entry.date, drafts);
+          },
+        )));
+      if (mounted && count != null) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$count Scan-Seiten gespeichert.')));
     } catch (e, stack) {
       await Diagnostics.record(widget.store.owner, 'documentScan', e, stack);
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(e is PlatformException
           ? 'Scanner nicht verfügbar. Beim ersten Start kann Internet erforderlich sein. Bitte erneut versuchen oder Foto verwenden.'
           : 'Scan konnte nicht gespeichert werden. Bitte erneut versuchen.')));
+    } finally {
+      if (mounted) setState(() { busy = false; data = widget.store.pages(widget.entry.id); });
+    }
+  }
+
+  Future<void> editPage(NotePage page) async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      if (widget.verify != null && !await widget.verify!()) return;
+      if (!mounted) return;
+      final parts = await Navigator.push<List<PageDraft>>(context,
+          MaterialPageRoute(builder: (_) => PageEditor(bytes: page.bytes, date: widget.entry.date)));
+      if (parts == null || !mounted) return;
+      if (parts.length == 1 && identical(parts.first.bytes, page.bytes) &&
+          parts.first.date == widget.entry.date) return;
+      if (widget.verify != null && !await widget.verify!()) return;
+      if (!mounted) return;
+      await widget.store.replacePage(widget.entry.id, widget.entry.date, page.id, parts);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('${parts.length} bearbeitete Seite(n) gespeichert. Original lokal gesichert.')));
+    } catch (e, stack) {
+      await Diagnostics.record(widget.store.owner, 'pageEdit', e, stack);
+      if (mounted) error(context, e);
+    } finally {
+      if (mounted) setState(() { busy = false; data = widget.store.pages(widget.entry.id); });
+    }
+  }
+
+  Future<void> undoPage(NotePage page) async {
+    final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+      title: const Text('Original wiederherstellen?'),
+      content: const Text('Alle Teile dieser Bearbeitung werden entfernt, auch wenn sie an verschiedenen Tagen liegen. Das Original wird wieder in der ursprünglichen Mitschrift abgelegt.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Abbrechen')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Wiederherstellen')),
+      ],
+    ));
+    if (confirmed != true || !mounted || busy) return;
+    setState(() => busy = true);
+    try {
+      if (widget.verify != null && !await widget.verify!()) return;
+      if (!mounted) return;
+      await widget.store.undoPageEdit(page.id);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Original wiederhergestellt.')));
+    } catch (e, stack) {
+      await Diagnostics.record(widget.store.owner, 'undoPageEdit', e, stack);
+      if (mounted) error(context, e);
     } finally {
       if (mounted) setState(() { busy = false; data = widget.store.pages(widget.entry.id); });
     }
@@ -523,7 +577,7 @@ class _PageScreenState extends State<PageScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(widget.entry.title)),
+    appBar: AppBar(title: Text('${widget.entry.title} · ${pageDateLabel(widget.entry.date)}')),
     bottomNavigationBar: SafeArea(
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -584,6 +638,18 @@ class _PageScreenState extends State<PageScreen> {
               Wrap(alignment: WrapAlignment.center, children: [
                 IconButton(tooltip: 'Nach vorne', onPressed: i == 0 ? null : () => move(i, i - 1), icon: const Icon(Icons.arrow_back)),
                 IconButton(tooltip: 'Nach hinten', onPressed: i == pages.length - 1 ? null : () => move(i, i + 1), icon: const Icon(Icons.arrow_forward)),
+                PopupMenuButton<String>(
+                  tooltip: 'Seite bearbeiten',
+                  icon: const Icon(Icons.edit_outlined),
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(value: 'edit', child: Text('Teilen, zuschneiden, drehen')),
+                    if (p.hasLocalOriginal) const PopupMenuItem(value: 'undo', child: Text('Original wiederherstellen')),
+                  ],
+                  onSelected: (value) async {
+                    if (value == 'edit') { await editPage(p); }
+                    if (value == 'undo') { await undoPage(p); }
+                  },
+                ),
                 IconButton(tooltip: 'Löschen', icon: const Icon(Icons.delete_outline), onPressed: () async { if (await confirm(context, 'Diese Seite löschen?') && mounted) { try { await widget.store.deletePage(p.id); if (mounted) refresh(); } catch (e) { if (mounted) error(context, e); } } }),
               ]),
             ]));
@@ -595,29 +661,81 @@ class _PageScreenState extends State<PageScreen> {
 }
 
 class _ScanPreview extends StatefulWidget {
-  const _ScanPreview({required this.images});
+  const _ScanPreview({required this.images, required this.date, required this.onSave});
   final List<Uint8List> images;
+  final String date;
+  final Future<void> Function(List<PageDraft>) onSave;
   @override
   State<_ScanPreview> createState() => _ScanPreviewState();
 }
 
 class _ScanPreviewState extends State<_ScanPreview> {
-  late final List<Uint8List> images = [...widget.images];
+  late final List<PageDraft> images = [
+    for (final bytes in widget.images) PageDraft(bytes, widget.date, original: bytes),
+  ];
+
+  bool saving = false;
+
+  Future<void> save() async {
+    if (saving || images.isEmpty) return;
+    setState(() => saving = true);
+    try {
+      await widget.onSave(List.of(images));
+      if (mounted) Navigator.pop(context, images.length);
+    } catch (e) {
+      if (mounted) error(context, e);
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  Future<void> edit(int i) async {
+    if (saving) return;
+    final old = images[i];
+    final parts = await Navigator.push<List<PageDraft>>(context, MaterialPageRoute(
+      builder: (_) => PageEditor(bytes: old.bytes, date: old.date),
+    ));
+    if (parts == null || !mounted) return;
+    setState(() => images.replaceRange(i, i + 1, [
+      for (final p in parts) PageDraft(p.bytes, p.date, original: old.original),
+    ]));
+  }
+
+  void restore(int i) {
+    final original = images[i].original!;
+    final first = images.indexWhere((p) => identical(p.original, original));
+    setState(() {
+      images.removeWhere((p) => identical(p.original, original));
+      images.insert(first, PageDraft(original, widget.date, original: original));
+    });
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => PopScope(canPop: !saving, child: Scaffold(
     appBar: AppBar(title: Text('Scan-Vorschau (${images.length})')),
-    body: ListView.builder(
+    body: saving ? const Center(child: CircularProgressIndicator()) : ListView.builder(
       padding: const EdgeInsets.all(12),
       itemCount: images.length,
       itemBuilder: (context, i) => Card(child: Column(children: [
         SizedBox(height: 340, width: double.infinity,
-          child: Image.memory(images[i], fit: BoxFit.contain, cacheWidth: 1000)),
+          child: Image.memory(images[i].bytes, fit: BoxFit.contain, cacheWidth: 1000)),
         Text('Seite ${i + 1}'),
-        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        TextButton.icon(icon: const Icon(Icons.calendar_today),
+          label: Text(pageDateLabel(images[i].date)), onPressed: () async {
+            final old = images[i];
+            final date = await pickPageDate(context, old.date);
+            if (date != null && mounted) setState(() => images[i] = PageDraft(old.bytes, date, original: old.original));
+          }),
+        Wrap(alignment: WrapAlignment.center, children: [
           IconButton(tooltip: 'Nach oben', icon: const Icon(Icons.arrow_upward),
             onPressed: i == 0 ? null : () => setState(() { images.insert(i - 1, images.removeAt(i)); })),
           IconButton(tooltip: 'Nach unten', icon: const Icon(Icons.arrow_downward),
             onPressed: i == images.length - 1 ? null : () => setState(() { images.insert(i + 1, images.removeAt(i)); })),
+          IconButton(tooltip: 'Seite bearbeiten / teilen', icon: const Icon(Icons.content_cut),
+            onPressed: () => edit(i)),
+          if (!identical(images[i].bytes, images[i].original) || images[i].date != widget.date)
+            IconButton(tooltip: 'Original wiederherstellen', icon: const Icon(Icons.undo),
+              onPressed: () => restore(i)),
           IconButton(tooltip: 'Entfernen', icon: const Icon(Icons.delete_outline),
             onPressed: () => setState(() { images.removeAt(i); })),
         ]),
@@ -625,11 +743,11 @@ class _ScanPreviewState extends State<_ScanPreview> {
     ),
     bottomNavigationBar: SafeArea(child: Padding(padding: const EdgeInsets.all(12),
       child: Wrap(alignment: WrapAlignment.center, spacing: 12, children: [
-        OutlinedButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen')),
-        FilledButton(onPressed: images.isEmpty ? null : () => Navigator.pop(context, images),
+        OutlinedButton(onPressed: saving ? null : () => Navigator.pop(context), child: const Text('Abbrechen')),
+        FilledButton(onPressed: saving || images.isEmpty ? null : save,
           child: Text('${images.length} Seiten speichern')),
       ]))),
-  );
+  ));
 }
 
 class Reader extends StatefulWidget {

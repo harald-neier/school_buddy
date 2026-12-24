@@ -18,13 +18,26 @@ class NoteEntry {
 }
 
 class NotePage {
-  const NotePage(this.id, this.bytes);
+  const NotePage(this.id, this.bytes, [this.hasLocalOriginal = false]);
   final String id;
   final Uint8List bytes;
+  final bool hasLocalOriginal;
+}
+
+/// A page prepared for a particular day in the same notebook.
+/// Scan fragments share the same [original] byte buffer.
+class PageDraft {
+  const PageDraft(this.bytes, this.date, {this.original});
+  final Uint8List bytes;
+  final String date;
+  final Uint8List? original;
 }
 
 class SchoolStore {
-  SchoolStore({this.owner}) : _shared = _acquire(owner);
+  SchoolStore({this.owner}) : _shared = _acquire(owner), _isolated = false;
+  SchoolStore.forTesting(QueryExecutor executor)
+      : owner = null, _shared = _SharedDatabase(_SchoolDatabase(executor)), _isolated = true;
+  final bool _isolated;
   final String? owner;
   static final _cloudEvents = StreamController<String>.broadcast();
   static void cloudChanges(String owner) => _cloudEvents.add(owner);
@@ -55,6 +68,7 @@ class SchoolStore {
     if (_closed) return;
     _closed = true;
     if (--_shared.users != 0) return;
+    if (_isolated) { await _shared.db.close(); return; }
     _connections.remove(owner);
     final closing = _shared.db.close();
     _closing[owner] = closing;
@@ -283,7 +297,34 @@ class SchoolStore {
   });
 
   Future<List<String>> deletionSnapshot() async =>
-      (await _select('SELECT id FROM sync_hidden', [])).map((r) => r['id'] as String).toList();
+      (await _select('SELECT h.id FROM sync_hidden h WHERE NOT EXISTS (SELECT 1 FROM sync_edit_wait w JOIN pages p ON p.id=w.replacement_id WHERE w.hidden_id=h.id)', [])).map((r) => r['id'] as String).toList();
+
+  // An edit hides the old ID locally immediately, but its cloud tombstone
+  // is sent only after the new images have been acknowledged by the server.
+  Future<void> _deferEditDeletion(String old, List<String> replacements) async {
+    final ancestors = await _select('SELECT hidden_id FROM sync_edit_wait WHERE replacement_id=?', [old]);
+    await _db.customStatement('DELETE FROM sync_edit_wait WHERE replacement_id=?', [old]);
+    for (final hidden in {'page/$old', ...ancestors.map((r) => r['hidden_id'] as String)}) {
+      for (final replacement in replacements) {
+        await _db.customStatement('INSERT OR IGNORE INTO sync_edit_wait VALUES (?,?)', [hidden,replacement]);
+      }
+    }
+  }
+
+  Future<void> acknowledgePageUpload(String id) => acknowledgePageUploads({id});
+
+  Future<void> acknowledgePageUploads(Set<String> ids) async {
+    if (ids.isEmpty) return;
+    await _transaction('acknowledgePageUploads', () async {
+      final pending = await _select('SELECT DISTINCT replacement_id FROM sync_edit_wait', []);
+      for (final row in pending) {
+        final id = row['replacement_id'] as String;
+        if (ids.contains(id)) {
+          await _db.customStatement('DELETE FROM sync_edit_wait WHERE replacement_id=?', [id]);
+        }
+      }
+    });
+  }
   Future<bool> isHidden(String id) async => (await _select('SELECT id FROM sync_hidden WHERE id=?', [id])).isNotEmpty;
   Future<bool> applyCloudDeletions(List<dynamic> keys) async {
     return _transaction('applyCloudDeletions', () async {
@@ -359,9 +400,9 @@ class SchoolStore {
   }
 
   Future<List<NotePage>> pages(String id) async => (await _select(
-    'SELECT id,bytes FROM pages WHERE entry_id=? ORDER BY position,id',
+    'SELECT p.id,p.bytes,EXISTS(SELECT 1 FROM page_edit_parts h WHERE h.page_id=p.id) AS edited FROM pages p WHERE p.entry_id=? ORDER BY p.position,p.id',
     [id],
-  )).map((r) => NotePage(r['id'] as String, r['bytes'] as Uint8List)).toList();
+  )).map((r) => NotePage(r['id'] as String, r['bytes'] as Uint8List, r['edited'] == 1)).toList();
   Future<void> addPage(String entry, Uint8List bytes) => addPages(entry, [bytes]);
 
   Future<void> addPages(String entry, List<Uint8List> images) async {
@@ -377,6 +418,155 @@ class SchoolStore {
         );
       }
       await _db.customStatement('DELETE FROM no_notes WHERE EXISTS (SELECT 1 FROM entries e WHERE e.id=? AND e.notebook_id=no_notes.notebook_id AND e.date=no_notes.date)', [entry]);
+    });
+  }
+
+  // All edited pages are new immutable images. The original and the undo
+  // mapping stay in the account-scoped local database, never in the manifest.
+  Future<Map<String, Object?>> _pageEditSource(String entry, String date) async {
+    final rows = await _select('SELECT * FROM entries WHERE id=?', [entry]);
+    if (rows.isEmpty || rows.first['date'] != date) {
+      throw StateError('Die Mitschrift wurde inzwischen geändert. Bitte erneut öffnen.');
+    }
+    return rows.first;
+  }
+
+  Future<String> _editTarget(String entry, String sourceDate, String book, String date) async {
+    final day = DateTime.tryParse(date);
+    if (day == null || day.toIso8601String().substring(0, 10) != date) {
+      throw StateError('Ungültiges Datum');
+    }
+    if (date == sourceDate) return entry;
+    // Same deterministic daily identity and deletion rules as the day view.
+    // Called inside the surrounding local transaction.
+    final existing = await entries(book);
+    for (final e in existing) {
+      if (e.date == date) return e.id;
+    }
+    final base = _uuid.v5('6ba7b811-9dad-11d1-80b4-00c04fd430c8', 'school-buddy/daily/$book/$date');
+    final id = await nextLiveId(base, prefix: 'entry/');
+    await saveEntry(book, id, 'Mitschrift', date);
+    await _db.customStatement('INSERT OR IGNORE INTO sync_daily VALUES (?)', [id]);
+    return id;
+  }
+
+  Future<String> _insertEditedPage(String entry, Uint8List bytes) async {
+    if (bytes.isEmpty || bytes.length > 20 * 1024 * 1024) {
+      throw StateError('Ungültige Bildgröße (max. 20 MB)');
+    }
+    final id = _uuid.v4();
+    await _db.customStatement(
+      'INSERT INTO pages SELECT ?,?,?,COALESCE(MAX(position),-1)+1 FROM pages WHERE entry_id=?',
+      [id, entry, bytes, entry],
+    );
+    await _db.customStatement('DELETE FROM no_notes WHERE EXISTS (SELECT 1 FROM entries e WHERE e.id=? AND e.notebook_id=no_notes.notebook_id AND e.date=no_notes.date)', [entry]);
+    return id;
+  }
+
+  Future<List<String>> _pageOrder(String entry) async =>
+      (await _select('SELECT id FROM pages WHERE entry_id=? ORDER BY position,id', [entry]))
+          .map((r) => r['id'] as String).toList();
+
+  Future<void> _writePageOrder(List<String> ids) async {
+    for (var i = 0; i < ids.length; i++) {
+      await _db.customStatement('UPDATE pages SET position=? WHERE id=? AND position<>?', [i, ids[i], i]);
+    }
+  }
+
+  Future<void> _recordEdit(String entry, Uint8List original, int position,
+      List<String> parts, {String? priorPage}) async {
+    final edit = _uuid.v4();
+    await _db.customStatement('INSERT INTO page_edit_history VALUES (?,?,?,?,?)',
+        [edit, entry, original, position, priorPage]);
+    for (final id in parts) {
+      await _db.customStatement('INSERT INTO page_edit_parts VALUES (?,?)', [edit, id]);
+    }
+  }
+
+  Future<void> saveEditedScan(String entry, String sourceDate, List<PageDraft> drafts) async {
+    if (drafts.isEmpty) return;
+    await _transaction('saveEditedScan', () async {
+      final source = await _pageEditSource(entry, sourceDate);
+      final book = source['notebook_id'] as String;
+      final groups = Map<Uint8List, List<String>>.identity();
+      final groupPositions = Map<Uint8List, int>.identity();
+      final changed = Set<Uint8List>.identity();
+      var sourceCount = (await _pageOrder(entry)).length;
+      for (final draft in drafts) {
+        final target = await _editTarget(entry, sourceDate, book, draft.date);
+        final id = await _insertEditedPage(target, draft.bytes);
+        final original = draft.original;
+        if (original != null) {
+          groupPositions.putIfAbsent(original, () => sourceCount);
+          (groups[original] ??= []).add(id);
+          if (!identical(original, draft.bytes) || target != entry) changed.add(original);
+        }
+        if (target == entry) sourceCount++;
+      }
+      for (final original in changed) {
+        await _recordEdit(entry, original, groupPositions[original]!, groups[original]!);
+      }
+    });
+  }
+
+  Future<void> replacePage(String entry, String sourceDate, String page,
+      List<PageDraft> drafts) async {
+    if (drafts.isEmpty) throw StateError('Keine Seiten ausgewählt');
+    await _transaction('replacePage', () async {
+      final source = await _pageEditSource(entry, sourceDate);
+      final rows = await _select('SELECT bytes FROM pages WHERE id=? AND entry_id=?', [page, entry]);
+      if (rows.isEmpty) throw StateError('Die Seite wurde inzwischen gelöscht.');
+      final order = await _pageOrder(entry);
+      final position = order.indexOf(page);
+      final inserted = <String>[];
+      final inSource = <String>[];
+      for (final draft in drafts) {
+        final target = await _editTarget(entry, sourceDate, source['notebook_id'] as String, draft.date);
+        final id = await _insertEditedPage(target, draft.bytes);
+        inserted.add(id);
+        if (target == entry) inSource.add(id);
+      }
+      await _recordEdit(entry, rows.first['bytes'] as Uint8List, position, inserted, priorPage: page);
+      await _deferEditDeletion(page, inserted);
+      await _db.customStatement('INSERT OR IGNORE INTO sync_hidden VALUES (?)', ['page/$page']);
+      await _db.customStatement('DELETE FROM pages WHERE id=?', [page]);
+      order.replaceRange(position, position + 1, inSource);
+      await _writePageOrder(order);
+    });
+  }
+
+  Future<void> undoPageEdit(String page) async {
+    await _transaction('undoPageEdit', () async {
+      final history = await _select('SELECT h.* FROM page_edit_history h JOIN page_edit_parts p ON p.edit_id=h.id WHERE p.page_id=?', [page]);
+      if (history.isEmpty) throw StateError('Kein lokales Original vorhanden.');
+      final h = history.first;
+      final edit = h['id'] as String, entry = h['entry_id'] as String;
+      if ((await _select('SELECT id FROM entries WHERE id=?', [entry])).isEmpty) {
+        throw StateError('Die ursprüngliche Mitschrift wurde gelöscht.');
+      }
+      final parts = await _select('SELECT p.page_id,s.entry_id FROM page_edit_parts p LEFT JOIN pages s ON s.id=p.page_id WHERE p.edit_id=?', [edit]);
+      if (parts.any((p) => p['entry_id'] == null)) {
+        throw StateError('Ein Teil wurde bereits bearbeitet oder gelöscht. Bitte zuerst die spätere Bearbeitung rückgängig machen.');
+      }
+      final ids = parts.map((p) => p['page_id'] as String).toSet();
+      final order = await _pageOrder(entry);
+      final first = order.indexWhere(ids.contains);
+      order.removeWhere(ids.contains);
+      final position = (first < 0 ? h['position'] as int : first).clamp(0, order.length).toInt();
+      final restored = await _insertEditedPage(entry, h['original_bytes'] as Uint8List);
+      for (final id in ids) {
+        await _deferEditDeletion(id, [restored]);
+        await _db.customStatement('INSERT OR IGNORE INTO sync_hidden VALUES (?)', ['page/$id']);
+        await _db.customStatement('DELETE FROM pages WHERE id=?', [id]);
+      }
+      order.insert(position, restored);
+      await _writePageOrder(order);
+      await _db.customStatement('DELETE FROM page_edit_parts WHERE edit_id=?', [edit]);
+      await _db.customStatement('DELETE FROM page_edit_history WHERE id=?', [edit]);
+      // Reconnect an earlier edit so multiple consecutive edits can be undone.
+      if (h['prior_page_id'] != null) {
+        await _db.customStatement('UPDATE page_edit_parts SET page_id=? WHERE page_id=?', [restored, h['prior_page_id']]);
+      }
     });
   }
 
@@ -439,7 +629,7 @@ class _SchoolDatabase extends GeneratedDatabase {
   List<DatabaseSchemaEntity> get allSchemaEntities => const [];
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 8;
 
   Future<void> ensureManagedSchema() async {
     await customStatement(
@@ -472,6 +662,9 @@ class _SchoolDatabase extends GeneratedDatabase {
         'CREATE TABLE IF NOT EXISTS pages(id TEXT PRIMARY KEY,entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,bytes BLOB NOT NULL,position INTEGER NOT NULL)',
         [],
       );
+      await customStatement('CREATE TABLE IF NOT EXISTS page_edit_history(id TEXT PRIMARY KEY,entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,original_bytes BLOB NOT NULL,position INTEGER NOT NULL,prior_page_id TEXT)');
+      await customStatement('CREATE TABLE IF NOT EXISTS sync_edit_wait(hidden_id TEXT NOT NULL,replacement_id TEXT NOT NULL,PRIMARY KEY(hidden_id,replacement_id))');
+      await customStatement('CREATE TABLE IF NOT EXISTS page_edit_parts(edit_id TEXT NOT NULL REFERENCES page_edit_history(id) ON DELETE CASCADE,page_id TEXT PRIMARY KEY)');
       await customStatement('CREATE TABLE IF NOT EXISTS sync_no_notes(notebook_id TEXT NOT NULL REFERENCES notebooks(id) ON DELETE CASCADE,date TEXT NOT NULL,value INTEGER NOT NULL,stamp TEXT NOT NULL,PRIMARY KEY(notebook_id,date))');
       await customStatement("INSERT OR IGNORE INTO sync_no_notes SELECT notebook_id,date,1,'2000-01-01T00:00:00.000Z' FROM no_notes");
       await customStatement("CREATE TRIGGER IF NOT EXISTS sync_no_notes_photo AFTER INSERT ON pages BEGIN INSERT INTO sync_no_notes SELECT e.notebook_id,e.date,0,strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM entries e JOIN no_notes n ON n.notebook_id=e.notebook_id AND n.date=e.date WHERE e.id=NEW.entry_id ON CONFLICT(notebook_id,date) DO UPDATE SET value=0,stamp=excluded.stamp; END");

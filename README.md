@@ -97,3 +97,30 @@ Keine SQL-Migration. Admin-Klassenbeitritt, automatische Aktualisierung der Zugr
 
 ### 0.6.0
 Run `supabase/migrations/202612170002_curriculum.sql` before deployment. Administrators manage school subjects and class-specific versioned weekly plans from class details, and school holidays from the school organization. Members can read their weekly plan online. No automatic notebook generation yet. Existing plans are append-only; changes after the initial plan must start in the future. Holiday entries and subject display metadata remain editable.
+
+## 0.8.1 – Seitenbearbeitung (Build 50)
+
+- In der Scan-Vorschau sowie bei gespeicherten Seiten: Drehen (90°),
+  Zuschneiden und horizontales Aufteilen mit bis zu drei verschiebbaren
+  Trennlinien (vier Teile). Weitere Teilungen sind anschließend möglich.
+- Vorschau jedes Ergebnisses mit eigener Datumswahl im selben Schulheft.
+  Fehlende Tagesmitschrifts-Einträge werden angelegt; schon vorhandene
+  werden nach der Logik der Tagesübersicht wiederverwendet.
+- Änderungen an bestehenden Seiten sowie ganze Scan-Stapel werden lokal
+  in einer SQLite-Transaktion gespeichert. Abbrechen vor dem Übernehmen/Speichern
+  verändert die Datenbank nicht.
+- Originale bearbeiteter Seiten bleiben in der lokalen, kontospezifischen
+  Bearbeitungshistorie. Über das Bearbeitungsmenü eines Teils lässt sich die
+  gesamte Bearbeitung rückgängig machen, solange alle Teile noch existieren.
+  Neuere Bearbeitungen eines Teils zuerst rückgängig machen. Originale und
+  Undo-Historie werden bewusst nicht auf andere Geräte übertragen.
+- Bearbeitete Seiten erhalten neue IDs. Alte IDs werden ausgeblendet und erst
+  nach bestätigtem Upload der Ersatzseiten als Cloud-Tombstones veröffentlicht;
+  die bestehende Synchronisierung übernimmt die neuen Seiten.
+- Lokale SQLite-Schemaerweiterung erfolgt automatisch. Keine Supabase-Migration,
+  keine neuen Flutter-Abhängigkeiten.
+
+### Build 51
+- Einzelne Teile vor dem Übernehmen über den Mistkübel entfernen oder wiederherstellen.
+- Mindestens ein Teil muss erhalten bleiben. Das vollständige Original bleibt für die lokale Wiederherstellung erhalten.
+- Keine Datenbankmigration.

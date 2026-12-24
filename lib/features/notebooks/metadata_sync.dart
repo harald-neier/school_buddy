@@ -37,6 +37,14 @@ class SyncController extends ChangeNotifier {
       localChanged = localChanged || (stats['downloaded'] ?? 0) > 0 || (stats['downloadedBooks'] ?? 0) > 0;
       final images = await syncPages(client, store, owner, (value) { progress = value; publish(); }, onImported: () => localChanged = true);
       if (client.auth.currentUser?.id != owner || disposed) throw StateError('Konto gewechselt');
+      // Replacement tombstones are eligible only after their images are
+      // acknowledged. Flush newly eligible deletions in the same sync cycle.
+      final afterUploads = await store.deletionSnapshot();
+      if (afterUploads.toSet().difference(hidden.toSet()).isNotEmpty) {
+        final lateDeleted = await client.rpc('sb_sync_deletions', params: {'hidden': afterUploads}).timeout(const Duration(seconds: 60));
+        if (client.auth.currentUser?.id != owner || disposed) throw StateError('Konto gewechselt');
+        if (await store.applyCloudDeletions(lateDeleted as List)) localChanged = true;
+      }
       final fields = await client.rpc('sb_sync_fields', params: {'changes': await store.fieldSnapshot()}).timeout(const Duration(seconds: 60));
       if (client.auth.currentUser?.id != owner || disposed) throw StateError('Konto gewechselt');
       if (await store.applyFields(fields as List)) localChanged = true;

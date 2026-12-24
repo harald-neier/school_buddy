@@ -26,11 +26,15 @@ Future<PageSyncResult> syncPages(SupabaseClient client, SchoolStore store,
     for (final row in rows) { remote[row['id'] as String] = row; }
     if (rows.length < 200) break;
   }
+  final acknowledged = <String>{};
   var done = 0;
   for (final page in local) {
     progress('Bilder hochladen: ${++done}/${local.length}');
     final id = page['id'] as String;
-    if (remote.containsKey(id)) continue;
+    if (remote.containsKey(id)) {
+      if (remote[id]!['deleted_at'] == null) acknowledged.add(id);
+      continue;
+    }
     await check();
     try {
       final bytes = await store.pageBytes(id);
@@ -47,9 +51,11 @@ Future<PageSyncResult> syncPages(SupabaseClient client, SchoolStore store,
       }
       await check();
       await client.from('pages').insert({'id':id,'owner_id':owner,'entry_id':page['cloud_id'],'position':page['position'],'storage_path':path}).timeout(const Duration(seconds: 30));
+      acknowledged.add(id);
       result.uploaded++;
     } catch (e) { result.failed++; result.error = e.toString(); }
   }
+  await store.acknowledgePageUploads(acknowledged);
   done = 0;
   for (final page in remote.values) {
     progress('Bilder herunterladen: ${++done}/${remote.length}');
