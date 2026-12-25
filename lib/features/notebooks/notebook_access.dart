@@ -111,5 +111,5 @@ class _NotebookSessionState extends State<_NotebookSession> with WidgetsBindingO
   @override
   void dispose() { timer?.cancel(); auth?.cancel(); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
   @override
-  Widget build(BuildContext context) => allowed ? NotebookScreen(store: widget.store) : const Scaffold(body: Center(child: Text('Berechtigung abgelaufen.')));
+  Widget build(BuildContext context) => allowed ? NotebookScreen(store: widget.store, client: widget.client) : const Scaffold(body: Center(child: Text('Berechtigung abgelaufen.')));
 }

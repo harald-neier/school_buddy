@@ -32,6 +32,22 @@ void main() {
   tearDown(() async => store.close());
 
   test(
+    'Sharing resolves the synced entry and preserves local page order',
+    () async {
+      expect(await store.cloudEntryId(monday.id), isNull);
+      await store.addPages(monday.id, [bytes(1), bytes(2)]);
+      final localPages = await store.pages(monday.id);
+      await store.importMetadata([], {monday.id: 'cloud-entry-id'});
+      expect(await store.cloudEntryId(monday.id), 'cloud-entry-id');
+      expect(await store.cloudEntryId('missing-entry'), isNull);
+      expect(
+        await store.pageIds(monday.id),
+        localPages.map((p) => p.id).toList(),
+      );
+    },
+  );
+
+  test(
     'Split keeps order, creates the target day and clears no-notes',
     () async {
       await store.addPages(monday.id, [bytes(1), bytes(2), bytes(3)]);

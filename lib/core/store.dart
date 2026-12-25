@@ -570,6 +570,18 @@ class SchoolStore {
     });
   }
 
+  /// Resolve only a previously synchronized local entry. A local entry UUID
+  /// is not necessarily the cloud entry UUID.
+  Future<String?> cloudEntryId(String localEntry) async {
+    final rows = await _select(
+      'SELECT a.cloud_id FROM sync_entry_alias a JOIN entries e ON e.id=a.local_id WHERE a.local_id=?',
+      [localEntry],
+    );
+    return rows.isEmpty ? null : rows.first['cloud_id'] as String;
+  }
+
+  Future<List<String>> pageIds(String entry) => _pageOrder(entry);
+
   Future<List<Map<String, Object?>>> pageManifest() => _select(
     'SELECT p.id,p.position,a.cloud_id FROM pages p JOIN sync_entry_alias a ON a.local_id=p.entry_id', []);
   Future<Uint8List?> pageBytes(String id) async {

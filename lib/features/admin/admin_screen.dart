@@ -1,5 +1,6 @@
 import '../account/diagnostics_screen.dart';
 import '../notebooks/metadata_sync.dart';
+import '../notebooks/sharing_screen.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'dart:convert';
 import '../notebooks/daily_screen.dart';
@@ -90,7 +91,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
       if ((value == 'notebooks' || value == 'daily' || value == 'missing') && !allowed) value = 'classes';
       if (value == 'admin' && (offline || data?['admin'] != true)) return;
       if (value == 'classes' && offline) return;
-      if (value == 'week' && (offline || !allowed)) return;
+      if ((value == 'week' || value == 'sharing') && (offline || !allowed)) return;
       changeSelection(value);
     } finally { navigating = false; }
   }
@@ -131,7 +132,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
       if (loaded && !reloadClasses && !offline && allowed == canOpen && data?['blocked'] == result['blocked'] && data?['admin'] == result['admin']) return;
       setState(() {
         if (reloadClasses || offline || allowed != canOpen || data?['blocked'] != result['blocked']) revision++;
-        if ((allowed != canOpen && (selected == 'notebooks' || selected == 'daily' || selected == 'missing' || selected == 'week')) || (offline && selected != 'notebooks' && selected != 'daily' && selected != 'missing') || data?['blocked'] != result['blocked'] || data?['admin'] != result['admin'] || (reloadClasses && selected == 'classes' && !canOpen)) contentKey = GlobalKey<NavigatorState>();
+        if ((allowed != canOpen && (selected == 'notebooks' || selected == 'daily' || selected == 'missing' || selected == 'week' || selected == 'sharing')) || (offline && selected != 'notebooks' && selected != 'daily' && selected != 'missing') || data?['blocked'] != result['blocked'] || data?['admin'] != result['admin'] || (reloadClasses && selected == 'classes' && !canOpen)) contentKey = GlobalKey<NavigatorState>();
         data = result; allowed = canOpen; loaded = true; offline = false;
       });
     } on PostgrestException {
@@ -156,11 +157,12 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
     if (!loaded) return const Center(child: CircularProgressIndicator());
     final blocked = data?['blocked'] == true;
     final admin = !blocked && !offline && data?['admin'] == true;
-    final destination = blocked ? 'blocked' : ((selected == 'notebooks' || selected == 'daily' || selected == 'missing') && !allowed || selected == 'week' && (!allowed || offline)) ? 'classes' : selected == 'admin' && !admin ? 'classes' : selected;
+    final destination = blocked ? 'blocked' : ((selected == 'notebooks' || selected == 'daily' || selected == 'missing') && !allowed || (selected == 'week' || selected == 'sharing') && (!allowed || offline)) ? 'classes' : selected == 'admin' && !admin ? 'classes' : selected;
     final entries = <(String, IconData, String)>[
       if (!blocked && allowed) ('daily', Icons.today, 'Tagesübersicht'),
       if (!blocked && allowed) ('missing', Icons.assignment_late, 'Fehlende Mitschriften'),
       if (!blocked && allowed) ('notebooks', Icons.menu_book, 'Meine Schulhefte'),
+      if (!blocked && !offline && allowed) ('sharing', Icons.share, 'Klassenfreigaben'),
       if (!blocked && !offline) ('classes', Icons.groups, 'Meine Klassen'),
       if (!blocked && !offline && allowed) ('week', Icons.calendar_today, 'Wochenplan'),
       if (admin) ('admin', Icons.admin_panel_settings, 'Administration'),
@@ -170,6 +172,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
       if (blocked) return const Scaffold(body: Center(child: _AccessNotice(icon: Icons.lock_outline, title: 'Dein Konto ist gesperrt', detail: 'Bitte wende dich an deine School-Buddy-Administration.')));
       if ((destination == 'daily' || destination == 'missing') && allowed) return _LocalNotebooks(client: widget.client, verify: verifyNavigation, daily: true, missingOnly: destination == 'missing', onChanged: () => unawaited(updateMissingCount()));
       if (destination == 'notebooks' && allowed) return _LocalNotebooks(client: widget.client, verify: verifyNavigation);
+      if (destination == 'sharing' && allowed && !offline) return SharedNotesScreen(client: widget.client, owner: syncController.owner);
       if (destination == 'week' && allowed && !offline) return MyWeekScreen(client: widget.client);
       if (destination == 'admin' && admin) return AdminScreen(client: widget.client);
       if (destination == 'account') return Scaffold(appBar: AppBar(title: const Text('Einstellungen')), body: ListView(padding: const EdgeInsets.all(24), children: [_ProfileEditor(client: widget.client, onSaved: () => setState(() {})), if (allowed) MetadataSync(controller: syncController, online: !offline), OutlinedButton(onPressed: () => contentKey.currentState?.push(MaterialPageRoute<void>(builder: (_) => DiagnosticsScreen(owner: syncController.owner))), child: const Text('Diagnose und Fehlerprotokoll')), if (admin) OutlinedButton(onPressed: () => contentKey.currentState?.push(MaterialPageRoute<void>(builder: (_) => StorageScreen(client: widget.client))), child: const Text('Cloud-Bildspeicher testen'))]));
@@ -298,7 +301,7 @@ class _LocalNotebooksState extends State<_LocalNotebooks> {
   @override Widget build(BuildContext context) => FutureBuilder<void>(future: ready, builder: (context, snapshot) {
     if (snapshot.hasError) return const Center(child: Text('Schulhefte konnten nicht geöffnet werden.'));
     if (snapshot.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
-    return widget.daily ? DailyScreen(client: widget.client, store: store, verify: widget.verify, missingOnly: widget.missingOnly, onChanged: widget.onChanged) : NotebookScreen(store: store, verify: widget.verify);
+    return widget.daily ? DailyScreen(client: widget.client, store: store, verify: widget.verify, missingOnly: widget.missingOnly, onChanged: widget.onChanged) : NotebookScreen(store: store, verify: widget.verify, client: widget.client);
   });
 }
 

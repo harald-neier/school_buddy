@@ -124,3 +124,134 @@ Run `supabase/migrations/202612170002_curriculum.sql` before deployment. Adminis
 - Einzelne Teile vor dem Übernehmen über den Mistkübel entfernen oder wiederherstellen.
 - Mindestens ein Teil muss erhalten bleiben. Das vollständige Original bleibt für die lokale Wiederherstellung erhalten.
 - Keine Datenbankmigration.
+
+## 0.9.0 – Klassenfreigaben (Build 52)
+
+**Vor Web- oder App-Deployment:** Migration
+`supabase/migrations/202612240001_note_shares.sql` einmalig vollständig im
+Supabase SQL Editor ausführen. Die Migration ist transaktional und bricht
+absichtlich ab, wenn der Bucket nicht privat ist oder der Storage-Helper
+`storage.allow_only_operation(text)` fehlt. Keine lokale SQLite-Migration
+und keine neuen Flutter-Abhängigkeiten.
+
+- Mitschrift öffnen → Freigabe-Symbol → eine aktive eigene Klasse explizit
+  auswählen → zu teilende Seiten auswählen → Freigabe bestätigen.
+  Die ausgewählten Seiten müssen bereits in der Cloud angekommen sein.
+- Menü „Klassenfreigaben“: „Aus der Klasse“ zeigt fremde Freigaben;
+  „Meine Freigaben“ zeigt eigene Freigaben einschließlich Widerruf.
+  Mehrere Klassen sind möglich, jede erhält eine separate Freigabe.
+- Eine erneute Freigabe derselben Mitschrift an dieselbe Klasse ersetzt
+  die vorherige Auswahl. Die Seiten-IDs, Reihenfolge und angezeigten
+  Mitschrift-Metadaten bilden einen Schnappschuss. Neue bzw. neu bearbeitete
+  Seiten werden nicht automatisch freigegeben. Gelöschte Seiten werden nach
+  ihrer Cloud-Synchronisierung nicht mehr angezeigt.
+- Die eigene Notebook-/Entry-/Page-RLS bleibt unverändert. Nur eng
+  beschränkte RPCs und eine zusätzliche Storage-SELECT-Policy für
+  authentifizierte Downloads. Die Empfänger können keine fremden
+  Seiten ändern, signierte Links anlegen, oder fremde Notebook-Metadaten
+  aus den privaten Tabellen lesen. Beide Beteiligten benötigen die aktive
+  Zugehörigkeit zur gleichen Klasse im gleichen Jahr. Bei Sperre ist der
+  Zugriff unterbunden; beim Austritt des Autors, Klassenjahrwechsel oder
+  Archivieren wird seine Freigabe gelöscht. Administratorrechte allein
+  erlauben keinen Zugriff. Alle aktuellen Mitglieder der gewählten Klasse
+  können Freigaben sehen, auch später hinzugekommene Mitglieder.
+- Geteilte Seiten sind nur online lesbar; die Ansicht speichert keine
+  fremden Seiten in der persönlichen SQLite-Datenbank. Sie kontrolliert
+  den Zugriff beim Öffnen, Laden, Resume und periodisch. Bereits gelesene
+  Inhalte, Screenshots oder außerhalb der App aufbewahrte Kopien können
+  technisch nicht zurückgerufen werden. Der Besitzer kann weiterhin seine
+  eigenen Bilder über seine bestehenden Rechte verwalten.
+- Anfragen und Übernahme in eigene Hefte bleiben der Version 0.9.1
+  vorbehalten.
+- Optionaler Live-API-Test: `test_sharing.ps1` mit ProjectUrl und
+  PublishableKey, drei **Testkonten** (zwei in derselben Klasse, einer in
+  einer anderen Klasse) und einer neuen, ungeteilten Testmitschrift mit
+  mindestens zwei synchronisierten Bildern. Das Skript teilt nur die
+  erste Seite, prüft isolierten Zugriff, den verweigerten signierten Link,
+  fremde Metadaten und den Widerruf, und räumt die Testfreigabe ab.
+  Keine echte Schulmitschrift dafür verwenden.
+
+### 0.9.0 – Build 53 (Hotfix)
+
+- Empfangene Seiten verwenden explizit den authentifizierten Storage-GET
+  `/object/authenticated/notebook-pages/...` mit dem aktuellen Benutzer-JWT
+  und einer neuen Cache-Nonce. Die bestehende Freigabe-RLS bleibt unverändert.
+- Im Viewer werden Freigabe-/RPC-Fehler und Bild-/HTTP-Fehler separat mit
+  einem unkritischen Diagnosecode angezeigt und protokolliert.
+- Keine zusätzliche Supabase- oder lokale Datenbankmigration. Die korrigierte
+  Migration aus Build 52 muss bereits installiert sein.
+
+### 0.9.0 – Build 54 (Hotfix)
+
+- Direkter authentifizierter Bildabruf nutzt die zentrale, öffentliche
+  Supabase-Konfiguration derselben App-Anmeldung (nicht die SDK-Header-Map,
+  aus der der intern injizierte API-Key fehlen kann). Der JWT des aktuell
+  angemeldeten Empfängers bleibt erforderlich; keine RLS-Änderung.
+- Eindeutige, nicht personenbezogene IMG-Diagnosecodes für die einzelnen
+  Validierungsfehler. Der bisherige allgemeine Datenformat-Hinweis reicht
+  zur Fehlersuche nicht aus.
+- Optionaler lesender Test `test_shared_read.ps1` mit einem bestehenden
+  Empfängerkonto und einer bestehenden Freigabe. Kein Erstellen, Ändern oder
+  Widerrufen, keine Speicherung von Bildern oder Tokens.
+- Keine zusätzliche SQL-Migration und keine neuen Abhängigkeiten.
+
+### 0.9.0 – Build 55: Klassenfreigaben im Tagesplan
+
+Vor dem Deployment in Supabase ausführen:
+
+1. `supabase/migrations/202612252235_note_share_download_info.sql`
+   (nur falls die zuvor getestete Storage-Korrektur noch nicht angewendet wurde;
+   die ALTER POLICY-Anweisung ist wiederholbar).
+2. `supabase/migrations/202612252236_daily_note_shares.sql` (neue Migration).
+
+- Unter einem Fach erscheinen direkt die verfügbaren Freigaben der eigenen
+  aktiven Klasse(n) für genau das Datum, Fach und Schuljahr, inklusive Name
+  des Autors, Klasse und Seitenanzahl. Das gilt auch für „Fehlende Mitschriften“,
+  optionale, erledigte und zusätzliche Mitschriften.
+- Ein Klick öffnet den bestehenden Online-Viewer. Die eigene Mitschrift
+  bleibt offen; fremde Seiten werden nicht automatisch übernommen.
+- Die Zuordnung nutzt die deterministische UUID-v5-Identität der automatisch
+  angelegten Schulhefte (inklusive bis zu 64 Wiederanlage-Generationen), nicht
+  deren veränderlichen Namen. Auch bereits bestehende Freigaben solcher Hefte
+  werden gefunden. Manuell angelegte Hefte ohne diese eindeutige Fachkennung
+  bleiben wie bisher unter „Klassenfreigaben“ erreichbar.
+- Überprüft beim Öffnen, Aktualisieren, Datumwechsel, Fortsetzen und
+  alle 30 Sekunden bei sichtbarer Ansicht. Unveränderte Ergebnisse lösen
+  bei der periodischen Prüfung keinen Neuaufbau aus. Offline und nach
+  Kontowechsel werden fremde Freigabedaten verworfen. Die eigene
+  Tagesübersicht bleibt unabhängig vom Abruf der Klassenfreigaben verfügbar.
+- Die neue RPC nutzt dieselben Klassen-/Schuljahr-/Sperr- und
+  Live-Seiten-Prüfungen wie die bestehende Freigabe. Die Storage-Policy
+  wird nicht weiter geöffnet. Keine neuen Flutter-Abhängigkeiten,
+  keine lokale Datenbankmigration.
+- Optionaler, lesender API-Test: `test_context_shares.ps1`. Mit einem
+  Empfängerkonto die vorhandene Freigabe eines automatisch angelegten
+  Fachhefts auswählen. Das Skript prüft Tages-/Fach-/Schuljahr-Zuordnung
+  sowie die Abgrenzung zum nächsten Datum.
+
+**Praxistest**
+- Als Klassenkamerad eine bereits freigegebene Geographie-Mitschrift
+  für einen konkreten Tag direkt im Tagesplan und ggf. in den fehlenden
+  Mitschriften öffnen.
+- Zu benachbarten Tagen wechseln; keine Freigabe beim falschen Datum.
+- Mehrere Autoren, optionale/zusätzliche Mitschrift und Umbenennung
+  eines Fachs prüfen.
+- Eigene Erledigt-Zähler dürfen sich durch das Lesen nicht ändern.
+- Freigabe widerrufen: nach Aktualisieren oder der nächsten Abfrage
+  verschwindet sie; der Viewer darf sie nicht erneut herunterladen.
+- Mit einem Konto einer anderen Klasse und offline prüfen, dass fremde
+  Freigaben nicht sichtbar/abrufbar sind und eigene Daten bleiben.
+
+### 0.9.0 – Build 56: kompakte Klassenfreigaben
+
+- „1 Klassenmitschrift“ bzw. „N Klassenmitschriften“ ist zunächst eingeklappt.
+  Erst beim Antippen werden die Namen der Klassenkameraden, Klasse und
+  Seitenzahl angezeigt. Ein weiterer Tipp klappt die Liste wieder ein.
+- Die Aufklappzustände sind nach Datum, Schuljahr und Fach getrennt und
+  bleiben bei einem Neuaufbau der Liste für denselben Kontext erhalten.
+- Gleiches Verhalten in der Tagesübersicht und bei fehlenden Mitschriften,
+  auch bei optionalen, erledigten und zusätzlichen Mitschriften.
+- Kein Eintrag für Fächer ohne Freigaben. Der Zähler zählt Freigaben,
+  nicht Seiten. Die Zugriffskontrolle und der Online-Viewer bleiben unverändert.
+- Keine neue Supabase- oder lokale Datenbankmigration; die Migrationen
+  aus Build 55 müssen bereits angewendet sein. Keine neuen Abhängigkeiten.

@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'package:material_ui/material_ui.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'sharing_screen.dart';
 import 'package:flutter/foundation.dart'
     show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'package:image_picker/image_picker.dart';
@@ -72,7 +74,8 @@ class EmptyNotes extends StatelessWidget {
 
 class NotebookScreen extends StatefulWidget {
   final Future<bool> Function()? verify;
-  const NotebookScreen({super.key, this.verify, required this.store});
+  const NotebookScreen({super.key, this.verify, this.client, required this.store});
+  final SupabaseClient? client;
   final SchoolStore store;
   @override
   State<NotebookScreen> createState() => _NotebookScreenState();
@@ -147,7 +150,7 @@ class _NotebookScreenState extends State<NotebookScreen> {
                           context,
                           MaterialPageRoute<void>(
                             builder: (_) =>
-                                EntryScreen(store: widget.store, notebook: n, verify: widget.verify),
+                                EntryScreen(store: widget.store, notebook: n, verify: widget.verify, client: widget.client),
                           ),
                         ); if (mounted) refresh(); },
                         child: Container(
@@ -279,7 +282,8 @@ class _NotebookDialogState extends State<NotebookDialog> {
 
 class EntryScreen extends StatefulWidget {
   final Future<bool> Function()? verify;
-  const EntryScreen({super.key, this.verify, required this.store, required this.notebook});
+  const EntryScreen({super.key, this.verify, this.client, required this.store, required this.notebook});
+  final SupabaseClient? client;
   final SchoolStore store;
   final Notebook notebook;
   @override
@@ -343,7 +347,7 @@ class _EntryScreenState extends State<EntryScreen> {
                 onTap: () async { if (widget.verify != null && !await widget.verify!()) return; if (!mounted) return; await Navigator.push(
                   context,
                   MaterialPageRoute<void>(
-                    builder: (_) => PageScreen(store: widget.store, entry: e, verify: widget.verify),
+                    builder: (_) => PageScreen(store: widget.store, entry: e, verify: widget.verify, client: widget.client),
                   ),
                 ); },
                 trailing: PopupMenuButton<String>(
@@ -439,7 +443,8 @@ class _EntryDialogState extends State<EntryDialog> {
 
 class PageScreen extends StatefulWidget {
   final Future<bool> Function()? verify;
-  const PageScreen({super.key, this.verify, required this.store, required this.entry});
+  const PageScreen({super.key, this.verify, this.client, required this.store, required this.entry});
+  final SupabaseClient? client;
   final SchoolStore store;
   final NoteEntry entry;
   @override
@@ -454,6 +459,19 @@ class _PageScreenState extends State<PageScreen> {
   late Future<List<NotePage>> data = widget.store.pages(widget.entry.id);
   bool busy = false;
   void refresh() => setState(() => data = widget.store.pages(widget.entry.id));
+  Future<void> share() async {
+    if (busy || widget.client == null || widget.store.owner == null) return;
+    setState(() => busy = true);
+    try {
+      if (widget.verify != null && !await widget.verify!()) return;
+      if (!mounted || widget.client!.auth.currentUser?.id != widget.store.owner) return;
+      await Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) =>
+          ShareNoteScreen(client: widget.client!, store: widget.store, entry: widget.entry)));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> scan() async {
     if (busy) return;
     setState(() => busy = true);
@@ -577,7 +595,10 @@ class _PageScreenState extends State<PageScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text('${widget.entry.title} · ${pageDateLabel(widget.entry.date)}')),
+    appBar: AppBar(title: Text('${widget.entry.title} · ${pageDateLabel(widget.entry.date)}'), actions: [
+      if (widget.client != null && widget.store.owner != null)
+        IconButton(tooltip: 'Mitschrift freigeben', icon: const Icon(Icons.share), onPressed: busy ? null : share),
+    ]),
     bottomNavigationBar: SafeArea(
       child: Padding(
         padding: const EdgeInsets.all(12),

@@ -1,11 +1,10 @@
 import 'dart:async';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../admin/admin_screen.dart';
+import '../../core/cloud_config.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-const projectUrl = 'https://vzgwmoaztylnvovjnxpw.supabase.co';
-const publishableKey = 'sb_publishable_gCACDtG62okRBmRP83t8Xg_HY8xyqAi';
 const callbackUrl = 'https://app.school-buddy.at/auth/callback';
 const recoveryUrl = 'https://app.school-buddy.at/auth/reset-password';
 Future<Supabase>? _initialization;
