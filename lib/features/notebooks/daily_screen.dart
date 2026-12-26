@@ -10,10 +10,13 @@ import '../curriculum/curriculum.dart';
 import 'screens.dart';
 import 'daily_share_context.dart';
 import 'daily_share_disclosure.dart';
+import 'note_requests.dart';
+import 'note_request_context.dart';
 import 'sharing_screen.dart' show NoteSharing, SharedNoteViewer, DailyCopyTarget;
 
 class DailyScreen extends StatefulWidget {
-  const DailyScreen({super.key, required this.client, required this.store, required this.verify, this.missingOnly = false, this.onChanged});
+  const DailyScreen({super.key, required this.client, required this.store, required this.verify, this.missingOnly = false, this.onChanged, this.initialDay});
+  final DateTime? initialDay;
   final bool missingOnly;
   final VoidCallback? onChanged;
   final SupabaseClient client;
@@ -27,7 +30,7 @@ class _DailyScreenState extends State<DailyScreen> with WidgetsBindingObserver {
   StreamSubscription<List<ConnectivityResult>>? shareConnectivity;
   Timer? shareTimer;
   late final sharing = NoteSharing(widget.client, widget.store.owner!);
-  DailyShareIndex? shareIndex;
+  DailyShareStatus? shareIndex;
   int shareRequest = 0;
   bool shareChecking = false, shareUnavailable = false, foreground = true;
   bool shareOffline = false;
@@ -120,9 +123,9 @@ class _DailyScreenState extends State<DailyScreen> with WidgetsBindingObserver {
     bool valid() => mounted && foreground && !shareOffline &&
         token == shareRequest && widget.client.auth.currentUser?.id == sharing.owner;
     try {
-      final rows = await sharing.forDates(isoDay(first), isoDay(last));
+      final rows = await sharing.dailyStatus(isoDay(first), isoDay(last));
       if (!valid()) return;
-      final result = DailyShareIndex.fromRows(rows);
+      final result = DailyShareStatus.fromJson(rows);
       if (shareIndex?.signature != result.signature || shareUnavailable) {
         setState(() {
           shareIndex = result;
@@ -144,6 +147,15 @@ class _DailyScreenState extends State<DailyScreen> with WidgetsBindingObserver {
     ) ?? [];
   }
 
+  bool ownShareFor(Map row) {
+    if (!foreground || shareOffline ||
+        widget.client.auth.currentUser?.id != sharing.owner) return false;
+    final bookId = row['book_id'];
+    return bookId is String && shareIndex?.hasOwnShare(
+      '${row['date'] ?? isoDay(day)}', bookId,
+    ) == true;
+  }
+
   Future<void> openShare(Map row, DailyShare share) async {
     if (opening || shareOffline || widget.client.auth.currentUser?.id != sharing.owner) return;
     setState(() => opening = true);
@@ -157,6 +169,24 @@ class _DailyScreenState extends State<DailyScreen> with WidgetsBindingObserver {
             color: subjectColor(row).value, symbol: '${row['symbol'] ?? 'book'}',
           ))));
       if (mounted) { refresh(); widget.onChanged?.call(); }
+    } finally {
+      if (mounted) setState(() => opening = false);
+    }
+  }
+
+  Future<void> requestNote(Map row, DateTime date) async {
+    if (opening || shareOffline || cached ||
+        !canRequestNote(row, date, DateTime.now())) return;
+    setState(() => opening = true);
+    try {
+      final result = await Navigator.push<bool>(context, MaterialPageRoute<bool>(builder: (_) =>
+        NoteRequestsScreen(requests: NoteRequests(widget.client, sharing.owner),
+          verify: widget.verify, subject: row['subject_id'] as String,
+          year: row['year_id'] as String, date: isoDay(date), subjectName: row['name'] as String)));
+      if (mounted && result == true) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Mitschrift angefragt. Du findest sie unter Klassenfreigaben → Anfragen.')));
+      }
     } finally {
       if (mounted) setState(() => opening = false);
     }
@@ -181,7 +211,7 @@ class _DailyScreenState extends State<DailyScreen> with WidgetsBindingObserver {
     return const SizedBox.shrink();
   }
 
-  DateTime day = dayOnly(DateTime.now());
+  late DateTime day = dayOnly(widget.initialDay ?? DateTime.now());
   late Future<List<Map>> data = missingOnly ? loadMissing() : load(day);
   String? holiday;
   bool cached = false, opening = false;
@@ -311,7 +341,7 @@ class _DailyScreenState extends State<DailyScreen> with WidgetsBindingObserver {
       final book = await bookForCapture(row);
       final entry = await widget.store.ensureDailyEntry(book.id, '${row['date'] ?? isoDay(day)}');
       if (!mounted) return;
-      await Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) => PageScreen(store: widget.store, entry: entry, verify: widget.verify, client: widget.client)));
+      await Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) => PageScreen(store: widget.store, entry: entry, verify: widget.verify, client: widget.client, preferredShareYear: row['year_id'] as String, dailyShareSubject: row['subject_id'] as String)));
       if (mounted) { refresh(); widget.onChanged?.call(); }
     } catch (e, stack) { await Diagnostics.record(widget.store.owner, 'Tagesmitschrift öffnen', e, stack); if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Mitschrift konnte nicht geöffnet werden: $e'))); }
     finally { if (mounted) setState(() => opening = false); }
@@ -383,10 +413,20 @@ class _DailyScreenState extends State<DailyScreen> with WidgetsBindingObserver {
       title: Text('${row['name']}'),
       subtitle: Text('${missingOnly ? '${weekdayName(date)}, ${displayDay(date)} · ' : ''}${row['year_name']} · ${count > 0 ? '$count Seiten' : skipped ? 'Keine Mitschrift' : row['expected'] == true ? 'Noch offen' : row['scheduled'] == true ? 'Mitschrift optional' : 'Zusätzliche Mitschrift'}'),
       trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (count > 0 && ownShareFor(row)) ...[
+          Tooltip(message: 'Mitschrift wird geteilt', child: Icon(Icons.share,
+            size: 20, color: Theme.of(context).colorScheme.primary)),
+          const SizedBox(width: 8),
+        ],
         Icon(count > 0 ? Icons.check_circle_outline : skipped ? Icons.remove_circle_outline : Icons.camera_alt_outlined),
         if (count == 0 && row['expected'] == true && !date.isAfter(dayOnly(DateTime.now())))
           PopupMenuButton<bool>(enabled: !opening, onSelected: (v) => mark(row,v), itemBuilder: (_) => [PopupMenuItem(value: !skipped, child: Text(skipped ? 'Wieder öffnen' : 'Keine Mitschrift'))]),
       ]), onTap: () => open(row)),
+      if (canRequestNote(row, date, DateTime.now()) && !cached && !shareOffline)
+        Align(alignment: Alignment.centerRight, child: TextButton.icon(
+          onPressed: opening ? null : () => requestNote(row, date),
+          icon: const Icon(Icons.send, size: 18), label: const Text('Mitschrift anfragen'),
+        )),
       if (shared.isNotEmpty) ...[
         const Divider(height: 1),
         DailyShareDisclosure(

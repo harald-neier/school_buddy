@@ -70,10 +70,35 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
     } catch (_) { if (mounted && missingCount != null) setState(() => missingCount = null); }
     finally { try { await store.close(); } finally { counting = false; } }
   }
+  int? requestCount;
+  bool countingRequests = false;
+  int requestGeneration = 0;
+  Future<void> updateRequestCount() async {
+    if (!mounted || !foreground || countingRequests) return;
+    if (!allowed || offline || data?['blocked'] == true) {
+      if (requestCount != null) setState(() => requestCount = null);
+      return;
+    }
+    final owner = widget.client.auth.currentUser?.id;
+    if (owner == null || owner != syncController.owner) return;
+    countingRequests = true;
+    final token = requestGeneration;
+    try {
+      final result = await widget.client.rpc('sb_note_request_count').timeout(const Duration(seconds: 8)) as int;
+      if (mounted && foreground && allowed && !offline && token == requestGeneration &&
+          widget.client.auth.currentUser?.id == owner && requestCount != result) {
+        setState(() => requestCount = result);
+      }
+    } catch (_) {
+      if (mounted && requestCount != null) setState(() => requestCount = null);
+    } finally { countingRequests = false; }
+  }
   Widget menuIcon((String, IconData, String) e, {Color? color}) {
     final icon = Icon(e.$2, color: color);
-    if (e.$1 != 'missing' || (missingCount ?? 0) == 0) return icon;
-    return Stack(clipBehavior: Clip.none, children: [icon, Positioned(right: -10, top: -8, child: Container(padding: const EdgeInsets.all(3), decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle), child: Text(missingCount! > 99 ? '99+' : '$missingCount', style: const TextStyle(color: Colors.white, fontSize: 10))))]);
+    final count = e.$1 == 'missing' ? missingCount ?? 0 :
+        e.$1 == 'sharing' && !offline && foreground ? requestCount ?? 0 : 0;
+    if (count == 0) return icon;
+    return Stack(clipBehavior: Clip.none, children: [icon, Positioned(right: -10, top: -8, child: Container(padding: const EdgeInsets.all(3), decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle), child: Text(count > 99 ? '99+' : '$count', style: const TextStyle(color: Colors.white, fontSize: 10))))]);
   }
   GlobalKey<NavigatorState> contentKey = GlobalKey<NavigatorState>();
   Future<void>? pendingCheck;
@@ -105,7 +130,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     syncController.addListener(syncChanged);
     refresh().then((_) => autoSync());
-    connectivity = Connectivity().onConnectivityChanged.listen((results) { if (mounted && results.any((r) => r != ConnectivityResult.none)) refresh().then((_) => autoSync()); }, onError: (Object _) {});
+    connectivity = Connectivity().onConnectivityChanged.listen((results) { if (!mounted) return; if (results.any((r) => r != ConnectivityResult.none)) { refresh().then((_) => autoSync()); } else { requestGeneration++; if (requestCount != null) setState(() => requestCount = null); } }, onError: (Object _) {});
     timer = Timer.periodic(const Duration(seconds: 30), (_) { if (foreground) refresh().then((_) => autoSync()); });
   }
   Future<void> refresh({bool reloadClasses = false}) async {
@@ -114,7 +139,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
     if (pendingCheck != null) { await pendingCheck; return; }
     final work = _refresh(reloadClasses: reloadClasses);
     pendingCheck = work;
-    try { await work; if (mounted && allowed) unawaited(updateMissingCount()); } finally { if (identical(pendingCheck, work)) pendingCheck = null; }
+    try { await work; if (mounted && allowed) unawaited(updateMissingCount()); if (mounted) unawaited(updateRequestCount()); } finally { if (identical(pendingCheck, work)) pendingCheck = null; }
   }
   Future<void> _refresh({bool reloadClasses = false}) async {
     checking = true;
@@ -149,7 +174,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
     } finally { checking = false; }
   }
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) { foreground = state == AppLifecycleState.resumed; if (foreground) refresh().then((_) => autoSync()); }
+  void didChangeAppLifecycleState(AppLifecycleState state) { foreground = state == AppLifecycleState.resumed; if (foreground) { refresh().then((_) => autoSync()); } else { requestGeneration++; } }
   @override
   void dispose() { timer?.cancel(); connectivity?.cancel(); syncController.removeListener(syncChanged); syncController.dispose(); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
   @override
@@ -172,7 +197,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
       if (blocked) return const Scaffold(body: Center(child: _AccessNotice(icon: Icons.lock_outline, title: 'Dein Konto ist gesperrt', detail: 'Bitte wende dich an deine School-Buddy-Administration.')));
       if ((destination == 'daily' || destination == 'missing') && allowed) return _LocalNotebooks(client: widget.client, verify: verifyNavigation, daily: true, missingOnly: destination == 'missing', onChanged: () => unawaited(updateMissingCount()));
       if (destination == 'notebooks' && allowed) return _LocalNotebooks(client: widget.client, verify: verifyNavigation);
-      if (destination == 'sharing' && allowed && !offline) return SharedNotesScreen(client: widget.client, owner: syncController.owner, onChanged: () => unawaited(updateMissingCount()));
+      if (destination == 'sharing' && allowed && !offline) return SharedNotesScreen(client: widget.client, owner: syncController.owner, verify: verifyNavigation, onChanged: () => unawaited(updateMissingCount()));
       if (destination == 'week' && allowed && !offline) return MyWeekScreen(client: widget.client);
       if (destination == 'admin' && admin) return AdminScreen(client: widget.client);
       if (destination == 'account') return Scaffold(appBar: AppBar(title: const Text('Einstellungen')), body: ListView(padding: const EdgeInsets.all(24), children: [_ProfileEditor(client: widget.client, onSaved: () => setState(() {})), if (allowed) MetadataSync(controller: syncController, online: !offline), OutlinedButton(onPressed: () => contentKey.currentState?.push(MaterialPageRoute<void>(builder: (_) => DiagnosticsScreen(owner: syncController.owner))), child: const Text('Diagnose und Fehlerprotokoll')), if (admin) OutlinedButton(onPressed: () => contentKey.currentState?.push(MaterialPageRoute<void>(builder: (_) => StorageScreen(client: widget.client))), child: const Text('Cloud-Bildspeicher testen'))]));

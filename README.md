@@ -305,3 +305,127 @@ Android und Web aktualisieren, bevor erstmals kopiert wird.
 6. Synchronisieren und am zweiten Gerät prüfen, auch offline lesen.
 7. Autor widerruft: Original nicht mehr abrufbar, gespeicherte Kopien bleiben.
 8. Eine Kopie löschen; Original und andere Seiten bleiben unverändert.
+
+### 0.9.1 – Build 58: Mitschrift-Anfragen
+
+Vor dem App-/Web-Update einmalig in Supabase ausführen:
+`supabase/migrations/202612260002_note_requests.sql`. Die Migration aus
+Build 57 muss zuvor installiert sein. Keine neue lokale DB-Migration, keine
+geänderten Storage-Berechtigungen und keine zusätzlichen Flutter-Abhängigkeiten.
+
+- Im Tagesplan und in „Fehlende Mitschriften“ erscheint bei offenen
+  Pflicht-Mitschriften „Mitschrift anfragen“. Fach, Datum und Schuljahr sind
+  fest vorgegeben. Nur passende, eigene aktive Klassen sind auswählbar.
+  Der Server prüft auch den gültigen Wochenplan, den Unterrichtstag und die
+  Mitgliedschaft am betreffenden Tag (maximal 366 Tage zurück).
+- Klassenfreigaben → Anfragen: „Aus der Klasse“ und „Meine Anfragen“.
+  Die rote Zahl beim Freigabemenü zählt die offenen Anfragen anderer
+  Klassenmitglieder; Aktualisierung im üblichen 30-Sekunden-Abgleich.
+- Eine Anfrage zeigt Name, Fach, Datum und Klasse, aber niemals private
+  Schulhefte oder Seiten. Empfänger können ihre eigene Mitschrift zum
+  passenden Datum öffnen; beim anschließenden Freigeben ist die betreffende
+  Klasse vorbelegt. Seitenwahl und Zustimmung zur Übernahme bleiben freiwillig.
+- Eigene Anfragen öffnen den passenden Tagesplan. Nach Erhalt kann der
+  Anfragende die Anfrage selbst schließen oder zurückziehen. Eine Freigabe
+  allein schließt die Anfrage nicht automatisch. Bereits vorhandene
+  Freigaben/Kopien bleiben unverändert.
+- Pro Person und Klasse/Fach/Datum/Schuljahr nur eine offene Anfrage.
+  Wiederholte Sendungen sind idempotent. Maximal 100 offene Anfragen pro
+  Person; Anfragen älter als 366 Tage werden nicht mehr angezeigt.
+- Nur online. Keine Push-Benachrichtigungen oder E-Mails. Kein Freitext.
+  Nur aktuelle aktive Klassenmitglieder sehen Anfragen; bei Austritt,
+  Archivierung oder Schuljahrwechsel werden ausgehende Anfragen entfernt.
+
+**Praxistest**
+1. Als Konto A eine offene Pflicht-Mitschrift an einem vergangenen/aktuellen
+   Unterrichtstag seit Klasseneintritt anfragen. Nochmals öffnen: „Bereits
+   angefragt“. Kein zweiter Eintrag.
+2. Konto B derselben Klasse: Badge bei Klassenfreigaben (spätestens nach
+   30 Sekunden), Anfragen öffnen; identisches Fach/Datum/Schuljahr.
+3. B öffnet die eigene Mitschrift; Freigabedialog wählt richtige Klasse.
+   Seiten und Übernahme-Erlaubnis ausdrücklich auswählen, freigeben.
+4. A: „Meine Anfragen“ → Tagesplan; neue Klassenfreigabe öffnen und ggf.
+   übernehmen. Danach Anfrage schließen. Bei B verschwindet sie beim
+   Aktualisieren. Bereits gespeicherte Seiten bleiben.
+5. Mit Konto C einer anderen Klasse prüfen, dass Anfrage und Badge nicht
+   sichtbar sind. Offline und nach Kontowechsel keine Anfrageliste.
+6. Optionale, erledigte und zukünftige Mitschriften haben keinen Anfragebutton.
+   Bestehende Freigaben, Scan, Übernahme und Synchronisierung wie bisher.
+
+Optionaler transaktionaler SQL-Integrationstest im SQL Editor:
+`supabase/tests/note_requests_check.sql` (erzeugt ausschließlich zufällige
+Testdatensätze innerhalb einer zurückgerollten Transaktion).
+
+### 0.9.1 – Build 59: optionale Mitschrift-Anfragen
+
+Nach der Migration aus Build 58 einmalig zusätzlich in Supabase ausführen:
+`supabase/migrations/202612260003_optional_note_requests.sql`.
+
+- „Mitschrift anfragen“ erscheint nun auch bei offenen optionalen
+  Mitschriften im Tagesplan. Pflicht-Mitschriften funktionieren unverändert.
+- Es gelten weiterhin die Klassenzugehörigkeit, der historische Wochenplan,
+  der Unterrichtstag und die bisherige Datumsgrenze. Nicht eingeplante
+  zusätzliche, erledigte und explizit übersprungene Mitschriften erhalten
+  keinen Anfragebutton.
+- Optionale Mitschriften werden nicht zu Pflicht-Mitschriften und ändern
+  weder den Erledigt-Zähler noch die Liste fehlender Pflicht-Mitschriften.
+- Bestehende Anfragen/Freigaben bleiben erhalten. Nur die interne
+  Berechtigungsprüfung für Anfrageziele wird ersetzt.
+- Der SQL-Integrationstest unter `supabase/tests/note_requests_check.sql`
+  prüft nun auch optionale Anfragen und weist nicht eingeplante Fächer ab.
+
+**Praxistest:** Eine optionale Mitschrift aus einem bisherigen Unterrichtstag
+anfragen, beim Klassenkameraden öffnen und freigeben, übernehmen und schließen.
+Andere Pflicht-Anfragen bleiben funktionsfähig.
+
+### 0.9.1 – Build 60: Freigabe mit sinnvollen Vorauswahlen
+
+- Beim Teilen aus dem Tagesplan (auch aus „Fehlende Mitschriften“) wird der
+  Kontext aus Fach-ID und Schuljahr-ID an den Freigabedialog übergeben.
+  Bei einer einzigen aktiven Klasse im passenden Schuljahr wird sie
+  vorausgewählt. Bei mehreren Klassen wird die eindeutige Fach-/Datum-
+  Zuordnung im bestehenden Wochenplan gesucht; bei Mehrdeutigkeit oder
+  fehlender Zuordnung bleibt die Auswahl offen. Andere aktive Klassen
+  können wie bisher bewusst gewählt werden.
+- Die Antwort auf eine Mitschrift-Anfrage bleibt auf die angefragte Klasse
+  begrenzt. Beim sonstigen Teilen aus einem Heft bleibt die Klassenauswahl
+  unverändert.
+- „Übernahme in eigene Hefte erlauben“ ist beim Öffnen des Freigabedialogs
+  standardmäßig aktiv. Sie kann deaktiviert werden; Aktualisieren setzt
+  eine abgewählte Checkbox nicht zurück. Die Freigabe benötigt weiterhin
+  die ausdrückliche Bestätigung inkl. Hinweis zu dauerhaften Kopien.
+- Keine neue Supabase- oder lokale Datenbankmigration. Bereits bestehende
+  Freigaben ändern ihre Kopiererlaubnis nicht durch das Update.
+
+**Praxistest:** Vom Tagesplan aus eine Mitschrift öffnen und teilen,
+Klassen-Vorauswahl und Checkbox prüfen. Checkbox deaktivieren,
+aktualisieren und freigeben: Die Übernahme bleibt gesperrt. Mit mehreren
+Klassen im selben Schuljahr muss nur eine eindeutig passende Klasse
+automatisch gewählt werden. Freigaben aus Anfragen weiterhin prüfen.
+
+### 0.9.1 – Build 61: eigene Freigaben in der Tagesübersicht
+
+Vor dem App-/Web-Update einmalig in Supabase ausführen:
+`supabase/migrations/202612260004_daily_own_share_status.sql`.
+
+- Neben dem Erledigt-Haken erscheint ein farbiges Freigabe-Icon mit dem
+  Hinweis „Mitschrift wird geteilt“, wenn mindestens eine eigene aktive
+  Freigabe für dasselbe Heft und Datum existiert und noch sichtbare Seiten hat.
+- Eigene Freigaben werden anhand der unveränderlichen lokalen Heft-ID und
+  des Mitschriftdatums erkannt, nicht anhand des Fachnamens oder der
+  Empfängerklasse. Andere Klassenfreigaben bleiben getrennt.
+- Die neue RPC ergänzt den bisherigen Tages-Abgleich um eigene
+  Freigabestatus. Keine weiteren periodischen Abfragen oder lokale
+  Datenbankmigration. Bei unveränderter Antwort kein zusätzlicher Neuaufbau.
+- Nach Freigeben und Rückkehr in die Tagesliste wird aktualisiert; bei
+  Änderungen vom zweiten Gerät spätestens beim nächsten erfolgreichen
+  30-Sekunden-Abgleich. Widerruf, fehlende aktive Seiten oder fehlende
+  Berechtigung entfernen das Symbol. Offline keine unbestätigten Symbole.
+- Bestehende Freigaben, Storage-Berechtigungen und Kopiererlaubnisse werden
+  nicht geändert. Die bisherige Eingangs-RPC bleibt kompatibel.
+
+**Praxistest:** Mitschrift freigeben, zur Tagesübersicht zurückkehren,
+Freigabe-Icon neben Haken prüfen. Anderes Fach/Datum darf kein Icon erhalten.
+Bei Widerruf (auch vom zweiten Gerät) muss es verschwinden; bei mehreren
+eigenen Freigaben erst wenn die letzte aktive Freigabe weg ist. Eingehende
+Klassenmitschriften bleiben wie gewohnt aufklappbar.

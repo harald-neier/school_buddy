@@ -16,6 +16,8 @@ import '../storage/storage_screen.dart' show prepareCopiedPage;
 import 'shared_image_download.dart';
 import 'shared_image_request.dart';
 import 'shared_copy_plan.dart';
+import 'note_requests.dart';
+import 'daily_share_target.dart';
 
 typedef ShareRow = Map<String, dynamic>;
 
@@ -48,6 +50,9 @@ class NoteSharing {
   Future<List<ShareRow>> classes() async =>
       shareRows(await _rpc('sb_share_classes'));
 
+  Future<List<ShareRow>> week(String date) async =>
+      shareRows(await _rpc('sb_my_week', {'start_day': date}));
+
   Future<void> publish(
     String entry,
     ShareRow target,
@@ -77,6 +82,12 @@ class NoteSharing {
         'p_from': from,
         'p_to': to,
       }));
+
+  Future<ShareRow> dailyStatus(String from, String to) async =>
+      ShareRow.from(await _rpc('sb_daily_share_status', {
+        'p_from': from,
+        'p_to': to,
+      }) as Map);
 
   Future<ShareRow> read(String id) async =>
       ShareRow.from(await _rpc('sb_read_shared_note', {'p_share': id}) as Map);
@@ -158,7 +169,9 @@ class ShareNoteScreen extends StatefulWidget {
     required this.client,
     required this.store,
     required this.entry,
+    this.preferredClass, this.preferredYear, this.dailySubject,
   });
+  final String? preferredClass, preferredYear, dailySubject;
   final SupabaseClient client;
   final SchoolStore store;
   final NoteEntry entry;
@@ -173,7 +186,8 @@ class _ShareNoteScreenState extends State<ShareNoteScreen> {
   List<ShareRow> classes = [];
   List<NotePage> pages = [];
   final selectedPages = <String>{};
-  bool loading = true, saving = false, allowCopy = false;
+  bool loading = true, saving = false, allowCopy = true;
+  bool classChosenManually = false;
   int importedPages = 0;
 
   @override
@@ -190,20 +204,47 @@ class _ShareNoteScreenState extends State<ShareNoteScreen> {
     });
     try {
       final targets = await sharing.classes();
+      String? defaultClass;
+      if (widget.preferredClass == null &&
+          widget.preferredYear != null && widget.dailySubject != null) {
+        final year = widget.preferredYear!;
+        var weekRows = <ShareRow>[];
+        // No extra RPC for the ordinary single-class case. If the year has
+        // several classes, resolve the exact subject/date in their week plans.
+        if (targets.where((r) => r['year_id'] == year).length > 1) {
+          try {
+            weekRows = await sharing.week(widget.entry.date);
+          } catch (_) {
+            // A plan lookup failure must never guess between several classes.
+            // Existing explicit class selection remains available.
+          }
+        }
+        defaultClass = dailyShareClass(activeClasses: targets,
+          year: year, subject: widget.dailySubject!,
+          date: widget.entry.date, weekRows: weekRows);
+      }
       final localPages = await widget.store.pages(widget.entry.id);
       final alias = await widget.store.cloudEntryId(widget.entry.id);
       sharing.checkAccount();
       if (!mounted) return;
       setState(() {
-        classes = targets;
+        classes = widget.preferredClass == null ? targets : targets.where((r) =>
+          r['id'] == widget.preferredClass && r['year_id'] == widget.preferredYear).toList();
         pages = localPages.where((p) => p.origin == null).toList();
         importedPages = localPages.length - pages.length;
-        allowCopy = false;
         cloudId = alias;
         selectedPages
           ..clear()
           ..addAll(pages.map((p) => p.id));
-        classId = null; // Explicit choice, even for a single membership.
+        // Preserve a deliberate selection if it is still authorized. The
+        // request entry point remains strictly scoped to its exact class.
+        if (!classes.any((r) => r['id'] == classId)) {
+          classChosenManually = false;
+        }
+        if (!classChosenManually) {
+          classId = widget.preferredClass != null && classes.length == 1
+              ? widget.preferredClass : defaultClass;
+        }
       });
     } catch (_) {
       if (mounted)
@@ -211,9 +252,9 @@ class _ShareNoteScreenState extends State<ShareNoteScreen> {
           classes = [];
           pages = [];
           importedPages = 0;
-          allowCopy = false;
           cloudId = null;
           classId = null;
+          classChosenManually = false;
           selectedPages.clear();
           message = 'Klassen konnten nicht geladen werden. Freigaben benötigen eine Online-Verbindung.';
         });
@@ -238,6 +279,7 @@ class _ShareNoteScreenState extends State<ShareNoteScreen> {
         if (selectedPages.contains(p.id)) p.id,
     ];
     final entry = cloudId!;
+    final confirmedAllowCopy = allowCopy;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -247,7 +289,7 @@ class _ShareNoteScreenState extends State<ShareNoteScreen> {
           '${_classLabel(target)} freigeben?\n\n'
           'Eine bestehende Freigabe dieser Mitschrift für diese Klasse wird '
           'durch die ausgewählten Seiten ersetzt. Neue Seiten bleiben privat.\n\n'
-          '${allowCopy ? 'Übernommene Kopien bleiben auch nach einem Widerruf in den persönlichen Heften.' : 'Die Mitschrift ist in School Buddy nur online lesbar; die Übernahme ist nicht erlaubt.'}',
+          '${confirmedAllowCopy ? 'Übernahme erlaubt: Klassenmitglieder dürfen die freigegebenen Seiten in ihre eigenen Hefte kopieren. Gespeicherte Kopien bleiben auch nach einem Widerruf erhalten.' : 'Die Mitschrift ist in School Buddy nur online lesbar; die Übernahme ist nicht erlaubt.'}',
         ),
         actions: [
           TextButton(
@@ -273,7 +315,7 @@ class _ShareNoteScreenState extends State<ShareNoteScreen> {
       if (alias != entry || !live.toSet().containsAll(ids)) {
         throw StateError('Die Mitschrift wurde inzwischen geändert.');
       }
-      await sharing.publish(entry, target, ids, allowCopy: allowCopy);
+      await sharing.publish(entry, target, ids, allowCopy: confirmedAllowCopy);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -340,7 +382,10 @@ class _ShareNoteScreenState extends State<ShareNoteScreen> {
                     ],
                     onChanged: saving
                         ? null
-                        : (value) => setState(() => classId = value),
+                        : (value) => setState(() {
+                            classId = value;
+                            classChosenManually = true;
+                          }),
                   ),
                 if (cloudId == null && pages.isNotEmpty)
                   const Padding(
@@ -450,8 +495,10 @@ class SharedNotesScreen extends StatefulWidget {
     super.key,
     required this.client,
     required this.owner,
+    required this.verify,
     this.onChanged,
   });
+  final Future<bool> Function() verify;
   final SupabaseClient client;
   final String owner;
   final VoidCallback? onChanged;
@@ -631,6 +678,17 @@ class _SharedNotesScreenState extends State<SharedNotesScreen>
               onSelected: revoking ? null : (_) => select(true),
             ),
           ],
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: revoking ? null : () async {
+            await Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) =>
+              NoteRequestsScreen(requests: NoteRequests(widget.client, widget.owner),
+                verify: widget.verify, onChanged: widget.onChanged)));
+            if (mounted) unawaited(load(silent: true));
+          },
+          icon: const Icon(Icons.inbox),
+          label: const Text('Anfragen'),
         ),
         const SizedBox(height: 12),
         if (loading || revoking) const LinearProgressIndicator(),

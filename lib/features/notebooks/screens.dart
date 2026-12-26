@@ -443,7 +443,8 @@ class _EntryDialogState extends State<EntryDialog> {
 
 class PageScreen extends StatefulWidget {
   final Future<bool> Function()? verify;
-  const PageScreen({super.key, this.verify, this.client, required this.store, required this.entry});
+  const PageScreen({super.key, this.verify, this.client, required this.store, required this.entry, this.preferredShareClass, this.preferredShareYear, this.dailyShareSubject});
+  final String? preferredShareClass, preferredShareYear, dailyShareSubject;
   final SupabaseClient? client;
   final SchoolStore store;
   final NoteEntry entry;
@@ -466,7 +467,7 @@ class _PageScreenState extends State<PageScreen> {
       if (widget.verify != null && !await widget.verify!()) return;
       if (!mounted || widget.client!.auth.currentUser?.id != widget.store.owner) return;
       await Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) =>
-          ShareNoteScreen(client: widget.client!, store: widget.store, entry: widget.entry)));
+          ShareNoteScreen(client: widget.client!, store: widget.store, entry: widget.entry, preferredClass: widget.preferredShareClass, preferredYear: widget.preferredShareYear, dailySubject: widget.dailyShareSubject)));
     } finally {
       if (mounted) setState(() => busy = false);
     }

@@ -72,3 +72,40 @@ class DailyShareIndex {
         _byKey[(date, yearId, subjectId)] ?? const <DailyShare>[],
       );
 }
+
+typedef OwnDailyShareKey = (String, String);
+
+/// The authenticated daily RPC returns two explicitly separate collections.
+/// Own shares are display flags only, never incoming copy/view candidates.
+class DailyShareStatus {
+  DailyShareStatus.fromJson(Map raw)
+    : incoming = DailyShareIndex.fromRows(raw['incoming'] as List) {
+    for (final item in raw['own'] as List) {
+      final row = item as Map;
+      final date = row['note_date'] as String;
+      final book = row['book_id'] as String;
+      if (date.isEmpty || book.isEmpty) {
+        throw const FormatException('Invalid own share context');
+      }
+      _own.add((date, book));
+    }
+    final keys = _own.toList()
+      ..sort((a, b) {
+        final date = a.$1.compareTo(b.$1);
+        return date != 0 ? date : a.$2.compareTo(b.$2);
+      });
+    signature = jsonEncode([
+      incoming.signature,
+      for (final key in keys) [key.$1, key.$2],
+    ]);
+  }
+
+  final DailyShareIndex incoming;
+  final _own = <OwnDailyShareKey>{};
+  late final String signature;
+
+  bool hasOwnShare(String date, String bookId) => _own.contains((date, bookId));
+
+  List<DailyShare> forContext(String date, String yearId, String subjectId) =>
+      incoming.forContext(date, yearId, subjectId);
+}
