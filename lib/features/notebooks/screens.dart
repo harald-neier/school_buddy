@@ -656,6 +656,14 @@ class _PageScreenState extends State<PageScreen> {
             return Card(clipBehavior: Clip.antiAlias, child: Column(children: [
               Expanded(child: InkWell(onTap: () async { if (widget.verify != null && !await widget.verify!()) return; if (!mounted) return; await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => Reader(pages: pages, start: i))); }, child: SizedBox.expand(child: Image.memory(p.bytes, fit: BoxFit.contain, cacheWidth: 700)))),
               Text('Seite ${i + 1}'),
+              if (p.origin != null) Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  const Icon(Icons.content_copy, size: 14), const SizedBox(width: 4),
+                  Flexible(child: Text('Von ${p.origin!.author}', maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelSmall)),
+                ]),
+              ),
               Wrap(alignment: WrapAlignment.center, children: [
                 IconButton(tooltip: 'Nach vorne', onPressed: i == 0 ? null : () => move(i, i - 1), icon: const Icon(Icons.arrow_back)),
                 IconButton(tooltip: 'Nach hinten', onPressed: i == pages.length - 1 ? null : () => move(i, i + 1), icon: const Icon(Icons.arrow_forward)),
@@ -822,7 +830,16 @@ class _ReaderState extends State<Reader> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text('Seite ${index + 1} / ${widget.pages.length}')),
+    appBar: AppBar(title: Column(
+      crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min,
+      children: [
+        Text('Seite ${index + 1} / ${widget.pages.length}'),
+        if (widget.pages[index].origin != null) Text(
+          'Übernommen von ${widget.pages[index].origin!.author} · ${pageDateLabel(widget.pages[index].origin!.sourceDate)}',
+          style: Theme.of(context).textTheme.labelSmall, maxLines: 1, overflow: TextOverflow.ellipsis,
+        ),
+      ],
+    )),
     body: GestureDetector(
       behavior: HitTestBehavior.opaque,
       onDoubleTapDown: (details) => doubleTapPosition = details.localPosition,

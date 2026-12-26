@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:school_buddy/features/storage/storage_screen.dart';
@@ -31,7 +32,23 @@ void main() {
     expect(result.mimeType, 'image/png');
     expect(result.extension, 'png');
   });
+  test('Copied PNG and JPEG are preserved byte-for-byte', () {
+    final image = img.Image(width: 32, height: 24);
+    for (final bytes in [img.encodePng(image), img.encodeJpg(image)]) {
+      final result = prepareCopiedPage(bytes);
+      expect(result.bytes, orderedEquals(bytes));
+      expect(result.width, 32);
+      expect(result.height, 24);
+    }
+    expect(
+      () => prepareCopiedPage(Uint8List.fromList([1, 2, 3])),
+      throwsFormatException,
+    );
+  });
   test('Invalid image is rejected', () {
-    expect(() => compressPage(Uint8List.fromList([1, 2, 3])), throwsFormatException);
+    expect(
+      () => compressPage(Uint8List.fromList([1, 2, 3])),
+      throwsFormatException,
+    );
   });
 }

@@ -66,6 +66,27 @@ PreparedPage compressPage(Uint8List bytes) {
       decoded.height, page.width, page.height, orientation, reasons.join(' · '));
 }
 
+/// Received pages are already cloud-ready. Validate their bytes without
+/// recompressing them, so an imported copy can sync without further loss.
+PreparedPage prepareCopiedPage(Uint8List bytes) {
+  if (bytes.isEmpty || bytes.length > 20 * 1024 * 1024) {
+    throw const FormatException('Ungültige Bildgröße');
+  }
+  final format = bytes.length >= 3 && bytes[0] == 255 && bytes[1] == 216 && bytes[2] == 255
+      ? 'JPEG'
+      : bytes.length >= 8 && listEquals(bytes.sublist(0, 8), [137, 80, 78, 71, 13, 10, 26, 10])
+      ? 'PNG'
+      : bytes.length >= 12 && String.fromCharCodes(bytes.sublist(0, 4)) == 'RIFF' &&
+          String.fromCharCodes(bytes.sublist(8, 12)) == 'WEBP'
+      ? 'WebP' : null;
+  if (format == null) throw const FormatException('Bildformat nicht unterstützt');
+  final decoded = img.decodeImage(bytes);
+  if (decoded == null) throw const FormatException('Bild kann nicht dekodiert werden');
+  return PreparedPage(bytes, format, format, decoded.width, decoded.height,
+      decoded.width, decoded.height, decoded.exif.imageIfd.orientation ?? 1,
+      'Übernommene Seite unverändert gespeichert.');
+}
+
 class StorageScreen extends StatefulWidget {
   const StorageScreen({super.key, required this.client});
   final SupabaseClient client;

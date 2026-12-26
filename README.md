@@ -255,3 +255,53 @@ Vor dem Deployment in Supabase ausführen:
   nicht Seiten. Die Zugriffskontrolle und der Online-Viewer bleiben unverändert.
 - Keine neue Supabase- oder lokale Datenbankmigration; die Migrationen
   aus Build 55 müssen bereits angewendet sein. Keine neuen Abhängigkeiten.
+
+### 0.9.1 – Build 57: freigegebene Seiten übernehmen
+
+**Vor dem App- und Web-Update:** einmalig die neue Migration
+`supabase/migrations/202612260001_note_copy.sql` im Supabase SQL Editor
+ausführen. Keine Änderung der Storage-Policy oder der bisherigen
+Klassenberechtigungen. Die entsprechenden Migrationen aus 0.9.0
+müssen bereits angewendet sein. Lokales Schema 9 ergänzt eine
+separate Herkunftstabelle; keine bestehenden Seiten werden gelöscht.
+Android und Web aktualisieren, bevor erstmals kopiert wird.
+
+- Autoren entscheiden bei jeder Freigabe mit „Übernahme in eigene Hefte
+  erlauben“, ob persönliche Kopien zulässig sind. Standardmäßig aus.
+  Vorhandene Freigaben zunächst weiterhin nur lesbar; durch erneutes
+  Freigeben mit gesetzter Checkbox kann der Autor die Übernahme erlauben.
+- Im Klassenfreigabe-Viewer öffnet „Seiten übernehmen“ die Seitenauswahl.
+  Aus Tagesplan bzw. fehlenden Mitschriften ist das passende Fach, Schuljahr
+  und Datum vorbelegt; aus der Freigabeliste ein eigenes Zielheft auswählen.
+- Die Auswahl wird erst nach erfolgreichem vollständigem Download und
+  erneuter Prüfung der Freigabe gespeichert. Pro Vorgang maximal 20
+  Seiten / 80 MiB insgesamt (20 MiB je Bild).
+- Persönliche Kopien sind unabhängig von der Originalfreigabe und bleiben
+  offline bzw. nach deren Widerruf lesbar. Herkunft (Autor, ursprüngliches
+  Datum und Quellseiten-ID) ist an der einzelnen Seite gespeichert, wird
+  synchronisiert und bei Bearbeitung/Split/Undo mitgeführt. Keine fremden
+  Storage-Pfade oder Zugangstokens werden in die eigene Kopie übernommen.
+  Kopierte Bilder werden nicht erneut komprimiert.
+- Bereits übernommene Quellseiten im selben Heft und Datum werden
+  übersprungen; eine gelöschte Kopie kann erneut übernommen werden.
+  Eigene Mitschrift und Erledigt-Zähler werden aktualisiert.
+- Fremde Kopien können in der App nicht erneut freigegeben werden; die RPC
+  weist entsprechend markierte Seiten ab. Die Zustimmung steuert die
+  App-Funktion, verhindert aber keine externen Screenshots oder manuellen
+  Kopien bereits lesbarer Bilder. Die Herkunft ist ein App-Herkunftshinweis,
+  keine kryptografische Autorensignatur.
+- Keine neuen Abhängigkeiten. Anfragen nach fehlenden Mitschriften folgen
+  als separater Entwicklungsschritt.
+
+**Praxistest**
+1. Bestehende Freigabe mit beiden Konten öffnen: nur lesen.
+2. Als Autor zwei Seiten erneut freigeben, diesmal mit Übernahme erlaubt.
+3. Als Klassenkamerad im Tagesplan öffnen: eine Seite übernehmen und
+   prüfen, ob sie beim richtigen Fach und Datum im eigenen Heft erscheint.
+4. Übernommene Seite erneut auswählen: keine Dublette. Zweite Seite
+   übernehmen. Auch den Weg über die Klassenfreigabeliste testen.
+5. Herkunft in Übersicht und Viewer, Zuschneiden/Teilen/Undo prüfen.
+   Kopie darf nicht als neue Klassenfreigabe angeboten werden.
+6. Synchronisieren und am zweiten Gerät prüfen, auch offline lesen.
+7. Autor widerruft: Original nicht mehr abrufbar, gespeicherte Kopien bleiben.
+8. Eine Kopie löschen; Original und andere Seiten bleiben unverändert.

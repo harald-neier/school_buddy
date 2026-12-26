@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/store.dart';
+import '../../core/page_origin.dart';
 import '../storage/storage_screen.dart';
 
 class PageSyncResult {
@@ -22,7 +24,7 @@ Future<PageSyncResult> syncPages(SupabaseClient client, SchoolStore store,
   // Paginate rather than silently truncating at the API row limit.
   final remote = <String, Map<String, dynamic>>{};
   for (var offset = 0;; offset += 200) {
-    final rows = await client.from('pages').select('id,entry_id,position,storage_path,deleted_at').eq('owner_id', owner).order('id').range(offset, offset+199).timeout(const Duration(seconds: 30));
+    final rows = await client.from('pages').select('id,entry_id,position,storage_path,deleted_at,import_origin').eq('owner_id', owner).order('id').range(offset, offset+199).timeout(const Duration(seconds: 30));
     for (final row in rows) { remote[row['id'] as String] = row; }
     if (rows.length < 200) break;
   }
@@ -39,7 +41,7 @@ Future<PageSyncResult> syncPages(SupabaseClient client, SchoolStore store,
     try {
       final bytes = await store.pageBytes(id);
       if (bytes == null) continue;
-      final prepared = await compute(compressPage, bytes);
+      final prepared = await compute(page['origin_json'] == null ? compressPage : prepareCopiedPage, bytes);
       final path = '$owner/pages/$id.${prepared.extension}';
       await check();
       // Retry an interrupted upload at the same path, without overwriting it.
@@ -50,7 +52,9 @@ Future<PageSyncResult> syncPages(SupabaseClient client, SchoolStore store,
         if (!listEquals(existing, prepared.bytes)) rethrow;
       }
       await check();
-      await client.from('pages').insert({'id':id,'owner_id':owner,'entry_id':page['cloud_id'],'position':page['position'],'storage_path':path}).timeout(const Duration(seconds: 30));
+      await client.from('pages').insert({'id':id,'owner_id':owner,'entry_id':page['cloud_id'],'position':page['position'],'storage_path':path,
+        if (page['origin_json'] != null) 'import_origin': jsonDecode(page['origin_json'] as String),
+      }).timeout(const Duration(seconds: 30));
       acknowledged.add(id);
       result.uploaded++;
     } catch (e) { result.failed++; result.error = e.toString(); }
@@ -61,15 +65,18 @@ Future<PageSyncResult> syncPages(SupabaseClient client, SchoolStore store,
     progress('Bilder herunterladen: ${++done}/${remote.length}');
     if (page['deleted_at'] != null) continue;
     final id = page['id'] as String, entry = page['entry_id'] as String;
-    if (!await store.canImportCloudPage(id, entry)) continue;
-    await check();
     try {
+      if (client.auth.currentUser?.id != owner) throw StateError('Konto gewechselt');
+      final origin = page['import_origin'] == null ? null : PageOrigin.fromJson(page['import_origin'] as Map);
+      if (origin != null && await store.applyRemoteOrigin(id, origin)) onImported?.call();
+      if (!await store.canImportCloudPage(id, entry)) continue;
+      await check();
       final path = page['storage_path'] as String;
       if (!path.startsWith('$owner/pages/$id.')) throw StateError('Ungültiger Bildpfad');
       final bytes = await bucket.download(path).timeout(const Duration(seconds: 90));
       if (bytes.isEmpty || bytes.length > 20*1024*1024) throw StateError('Ungültige Bildgröße');
       await check();
-      if (await store.importCloudPage(id, entry, page['position'] as int, bytes)) { result.downloaded++; onImported?.call(); }
+      if (await store.importCloudPage(id, entry, page['position'] as int, bytes, origin: origin)) { result.downloaded++; onImported?.call(); }
     } catch (e) { result.failed++; result.error = e.toString(); }
   }
   return result;

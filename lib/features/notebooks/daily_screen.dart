@@ -10,7 +10,7 @@ import '../curriculum/curriculum.dart';
 import 'screens.dart';
 import 'daily_share_context.dart';
 import 'daily_share_disclosure.dart';
-import 'sharing_screen.dart' show NoteSharing, SharedNoteViewer;
+import 'sharing_screen.dart' show NoteSharing, SharedNoteViewer, DailyCopyTarget;
 
 class DailyScreen extends StatefulWidget {
   const DailyScreen({super.key, required this.client, required this.store, required this.verify, this.missingOnly = false, this.onChanged});
@@ -144,14 +144,19 @@ class _DailyScreenState extends State<DailyScreen> with WidgetsBindingObserver {
     ) ?? [];
   }
 
-  Future<void> openShare(DailyShare share) async {
+  Future<void> openShare(Map row, DailyShare share) async {
     if (opening || shareOffline || widget.client.auth.currentUser?.id != sharing.owner) return;
     setState(() => opening = true);
     try {
       // The existing viewer reauthorizes the manifest and the exact image.
       await Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) =>
-        SharedNoteViewer(sharing: sharing, shareId: share.id)));
-      if (mounted) unawaited(loadShares(silent: true));
+        SharedNoteViewer(sharing: sharing, shareId: share.id,
+          copyTarget: DailyCopyTarget(
+            subjectId: share.key.$3, yearId: share.key.$2, date: share.key.$1,
+            name: '${row['name']} · ${row['year_name']}',
+            color: subjectColor(row).value, symbol: '${row['symbol'] ?? 'book'}',
+          ))));
+      if (mounted) { refresh(); widget.onChanged?.call(); }
     } finally {
       if (mounted) setState(() => opening = false);
     }
@@ -387,7 +392,7 @@ class _DailyScreenState extends State<DailyScreen> with WidgetsBindingObserver {
         DailyShareDisclosure(
           contextKey: shared.first.key,
           shares: shared,
-          onOpen: opening ? null : openShare,
+          onOpen: opening ? null : (share) => openShare(row, share),
         ),
       ],
     ]));

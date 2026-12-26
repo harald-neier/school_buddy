@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'page_origin.dart';
 import 'package:sqlite3/common.dart' show SqliteException;
 import 'diagnostics.dart';
 import 'package:drift/drift.dart';
@@ -18,10 +20,11 @@ class NoteEntry {
 }
 
 class NotePage {
-  const NotePage(this.id, this.bytes, [this.hasLocalOriginal = false]);
+  const NotePage(this.id, this.bytes, [this.hasLocalOriginal = false, this.origin]);
   final String id;
   final Uint8List bytes;
   final bool hasLocalOriginal;
+  final PageOrigin? origin;
 }
 
 /// A page prepared for a particular day in the same notebook.
@@ -399,10 +402,74 @@ class SchoolStore {
     });
   }
 
+  PageOrigin? _decodeOrigin(Object? encoded) => encoded == null ? null :
+      PageOrigin.fromJson(jsonDecode(encoded as String) as Map);
+
+  Future<PageOrigin?> _originForPage(String id) async {
+    final rows = await _select('SELECT origin_json FROM page_origins WHERE page_id=?', [id]);
+    return rows.isEmpty ? null : _decodeOrigin(rows.first['origin_json']);
+  }
+
+  Future<void> _writeOrigin(String id, PageOrigin? origin) async {
+    if (origin != null) {
+      await _db.customStatement(
+        'INSERT INTO page_origins(page_id,source_page_id,origin_json) VALUES (?,?,?) ON CONFLICT(page_id) DO UPDATE SET source_page_id=excluded.source_page_id,origin_json=excluded.origin_json',
+        [id, origin.sourcePageId, jsonEncode(origin.toJson())]);
+    }
+  }
+
   Future<List<NotePage>> pages(String id) async => (await _select(
-    'SELECT p.id,p.bytes,EXISTS(SELECT 1 FROM page_edit_parts h WHERE h.page_id=p.id) AS edited FROM pages p WHERE p.entry_id=? ORDER BY p.position,p.id',
+    'SELECT p.id,p.bytes,o.origin_json,EXISTS(SELECT 1 FROM page_edit_parts h WHERE h.page_id=p.id) AS edited FROM pages p LEFT JOIN page_origins o ON o.page_id=p.id WHERE p.entry_id=? ORDER BY p.position,p.id',
     [id],
-  )).map((r) => NotePage(r['id'] as String, r['bytes'] as Uint8List, r['edited'] == 1)).toList();
+  )).map((r) => NotePage(r['id'] as String, r['bytes'] as Uint8List, r['edited'] == 1, _decodeOrigin(r['origin_json']))).toList();
+
+  /// Copy only verified, explicitly selected bytes into a personal notebook.
+  /// This operation is all-or-nothing; images, attribution and no-note
+  /// changes are committed together. Existing copies (including edits) skip.
+  Future<int> copySharedPages(String book, String date, List<SharedPageDraft> drafts,
+      {bool Function()? stillAuthorized}) async {
+    if (drafts.isEmpty) return 0;
+    for (final draft in drafts) {
+      if (draft.origin.sourceDate != date || draft.bytes.isEmpty ||
+          draft.bytes.length > 20 * 1024 * 1024) {
+        throw StateError('Ungültige übernommene Seite');
+      }
+    }
+    void check() {
+      if (stillAuthorized != null && !stillAuthorized()) {
+        throw StateError('Übernahme wurde unterbrochen');
+      }
+    }
+    return _transaction('copySharedPages', () async {
+      check();
+      if ((await _select('SELECT id FROM notebooks WHERE id=?', [book])).isEmpty ||
+          await isHidden(book)) throw StateError('Zielheft nicht mehr vorhanden');
+      final entry = await _editTarget('', '', book, date);
+      var imported = 0;
+      for (final draft in drafts) {
+        check();
+        final source = draft.origin.sourcePageId;
+        final existing = await _select(
+          'SELECT p.id FROM page_origins o JOIN pages p ON p.id=o.page_id JOIN entries e ON e.id=p.entry_id WHERE e.notebook_id=? AND e.date=? AND o.source_page_id=? LIMIT 1',
+          [book, date, source]);
+        if (existing.isNotEmpty) continue;
+        // A recipient-owned UUID, stable across devices for the same target.
+        // Deleted copies can be intentionally imported again under a new ID.
+        final account = owner ?? (_isolated ? 'test-account' : '');
+        if (account.isEmpty) throw StateError('Konto fehlt');
+        final base = _uuid.v5('6ba7b811-9dad-11d1-80b4-00c04fd430c8',
+          'school-buddy/copy/$account/$book/$date/$source');
+        final id = await nextLiveId(base, prefix: 'page/');
+        if ((await _select('SELECT id FROM pages WHERE id=?', [id])).isNotEmpty) {
+          continue;
+        }
+        await _insertEditedPage(entry, draft.bytes, origin: draft.origin, pageId: id);
+        imported++;
+      }
+      check();
+      return imported;
+    });
+  }
   Future<void> addPage(String entry, Uint8List bytes) => addPages(entry, [bytes]);
 
   Future<void> addPages(String entry, List<Uint8List> images) async {
@@ -450,15 +517,16 @@ class SchoolStore {
     return id;
   }
 
-  Future<String> _insertEditedPage(String entry, Uint8List bytes) async {
+  Future<String> _insertEditedPage(String entry, Uint8List bytes, {PageOrigin? origin, String? pageId}) async {
     if (bytes.isEmpty || bytes.length > 20 * 1024 * 1024) {
       throw StateError('Ungültige Bildgröße (max. 20 MB)');
     }
-    final id = _uuid.v4();
+    final id = pageId ?? _uuid.v4();
     await _db.customStatement(
       'INSERT INTO pages SELECT ?,?,?,COALESCE(MAX(position),-1)+1 FROM pages WHERE entry_id=?',
       [id, entry, bytes, entry],
     );
+    await _writeOrigin(id, origin);
     await _db.customStatement('DELETE FROM no_notes WHERE EXISTS (SELECT 1 FROM entries e WHERE e.id=? AND e.notebook_id=no_notes.notebook_id AND e.date=no_notes.date)', [entry]);
     return id;
   }
@@ -518,11 +586,12 @@ class SchoolStore {
       if (rows.isEmpty) throw StateError('Die Seite wurde inzwischen gelöscht.');
       final order = await _pageOrder(entry);
       final position = order.indexOf(page);
+      final origin = await _originForPage(page);
       final inserted = <String>[];
       final inSource = <String>[];
       for (final draft in drafts) {
         final target = await _editTarget(entry, sourceDate, source['notebook_id'] as String, draft.date);
-        final id = await _insertEditedPage(target, draft.bytes);
+        final id = await _insertEditedPage(target, draft.bytes, origin: origin);
         inserted.add(id);
         if (target == entry) inSource.add(id);
       }
@@ -553,7 +622,8 @@ class SchoolStore {
       final first = order.indexWhere(ids.contains);
       order.removeWhere(ids.contains);
       final position = (first < 0 ? h['position'] as int : first).clamp(0, order.length).toInt();
-      final restored = await _insertEditedPage(entry, h['original_bytes'] as Uint8List);
+      final origin = await _originForPage(page);
+      final restored = await _insertEditedPage(entry, h['original_bytes'] as Uint8List, origin: origin);
       for (final id in ids) {
         await _deferEditDeletion(id, [restored]);
         await _db.customStatement('INSERT OR IGNORE INTO sync_hidden VALUES (?)', ['page/$id']);
@@ -583,22 +653,35 @@ class SchoolStore {
   Future<List<String>> pageIds(String entry) => _pageOrder(entry);
 
   Future<List<Map<String, Object?>>> pageManifest() => _select(
-    'SELECT p.id,p.position,a.cloud_id FROM pages p JOIN sync_entry_alias a ON a.local_id=p.entry_id', []);
+    'SELECT p.id,p.position,a.cloud_id,o.origin_json FROM pages p JOIN sync_entry_alias a ON a.local_id=p.entry_id LEFT JOIN page_origins o ON o.page_id=p.id', []);
   Future<Uint8List?> pageBytes(String id) async {
     final rows = await _select('SELECT bytes FROM pages WHERE id=?', [id]);
     return rows.isEmpty ? null : rows.first['bytes'] as Uint8List;
   }
-  Future<bool> importCloudPage(String id, String cloudEntry, int position, Uint8List bytes) async {
+  Future<bool> importCloudPage(String id, String cloudEntry, int position, Uint8List bytes, {PageOrigin? origin}) async {
     return _transaction('importCloudPage', () async {
       if ((await _select('SELECT id FROM pages WHERE id=? UNION SELECT id FROM sync_hidden WHERE id=?', [id,'page/$id'])).isNotEmpty) return false;
       final parents = await _select('SELECT e.id FROM entries e JOIN sync_entry_alias a ON a.local_id=e.id WHERE a.cloud_id=? ORDER BY e.id LIMIT 2', [cloudEntry]);
       if (parents.length != 1) return false;
       final entry = parents.first['id'] as String;
       await _db.customStatement('INSERT INTO pages(id,entry_id,bytes,position) VALUES (?,?,?,?)', [id,entry,bytes,position]);
+      await _writeOrigin(id, origin);
       await _db.customStatement('DELETE FROM no_notes WHERE EXISTS (SELECT 1 FROM entries e WHERE e.id=? AND e.notebook_id=no_notes.notebook_id AND e.date=no_notes.date)', [entry]);
       return true;
     });
   }
+  /// Older clients may already have downloaded a page without attribution.
+  /// Recover the immutable cloud origin when a newer client syncs it again.
+  Future<bool> applyRemoteOrigin(String id, PageOrigin origin) async {
+    return _transaction('applyRemoteOrigin', () async {
+      if ((await _select('SELECT id FROM pages WHERE id=?', [id])).isEmpty) return false;
+      final previous = await _originForPage(id);
+      if (previous != null && jsonEncode(previous.toJson()) == jsonEncode(origin.toJson())) return false;
+      await _writeOrigin(id, origin);
+      return true;
+    });
+  }
+
   Future<bool> canImportCloudPage(String id, String cloudEntry) async {
     if ((await _select('SELECT id FROM pages WHERE id=? UNION SELECT id FROM sync_hidden WHERE id=?', [id,'page/$id'])).isNotEmpty) return false;
     return (await _select('SELECT e.id FROM entries e JOIN sync_entry_alias a ON a.local_id=e.id WHERE a.cloud_id=? LIMIT 2', [cloudEntry])).length == 1;
@@ -641,7 +724,7 @@ class _SchoolDatabase extends GeneratedDatabase {
   List<DatabaseSchemaEntity> get allSchemaEntities => const [];
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 9;
 
   Future<void> ensureManagedSchema() async {
     await customStatement(
@@ -674,6 +757,8 @@ class _SchoolDatabase extends GeneratedDatabase {
         'CREATE TABLE IF NOT EXISTS pages(id TEXT PRIMARY KEY,entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,bytes BLOB NOT NULL,position INTEGER NOT NULL)',
         [],
       );
+      await customStatement('CREATE TABLE IF NOT EXISTS page_origins(page_id TEXT PRIMARY KEY REFERENCES pages(id) ON DELETE CASCADE,source_page_id TEXT NOT NULL,origin_json TEXT NOT NULL)');
+      await customStatement('CREATE INDEX IF NOT EXISTS page_origins_source_idx ON page_origins(source_page_id)');
       await customStatement('CREATE TABLE IF NOT EXISTS page_edit_history(id TEXT PRIMARY KEY,entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,original_bytes BLOB NOT NULL,position INTEGER NOT NULL,prior_page_id TEXT)');
       await customStatement('CREATE TABLE IF NOT EXISTS sync_edit_wait(hidden_id TEXT NOT NULL,replacement_id TEXT NOT NULL,PRIMARY KEY(hidden_id,replacement_id))');
       await customStatement('CREATE TABLE IF NOT EXISTS page_edit_parts(edit_id TEXT NOT NULL REFERENCES page_edit_history(id) ON DELETE CASCADE,page_id TEXT PRIMARY KEY)');
