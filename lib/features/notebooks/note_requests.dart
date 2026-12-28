@@ -10,6 +10,8 @@ import '../curriculum/curriculum.dart' show subjectColor, symbols;
 import 'daily_screen.dart';
 import 'page_editor.dart' show pageDateLabel;
 import 'screens.dart';
+import 'notebook_context.dart';
+import '../safety/community_safety.dart';
 
 typedef RequestRow = Map<String, dynamic>;
 
@@ -73,7 +75,9 @@ class NoteRequests {
 String _classLabel(RequestRow row) =>
     [row['class_name'], row['year_name'], row['school_name']].join(' · ');
 String _requestError(Object error) =>
-    error is PostgrestException && error.code == '22023'
+    error is PostgrestException && (error.details == 'SB_MODERATED' || error.details == 'SB_TERMS_REQUIRED')
+    ? communityActionError(error)
+    : error is PostgrestException && error.code == '22023'
     ? 'Maximal 100 offene Anfragen. Bitte nicht mehr benötigte Anfragen schließen.'
     : 'Anfrage konnte nicht bestätigt werden. Bitte online aktualisieren und erneut prüfen.';
 
@@ -266,6 +270,9 @@ class _NoteRequestsScreenState extends State<NoteRequestsScreen>
       message = null;
     });
     try {
+      if (!await ensureCommunityTerms(
+        context, CommunitySafety(widget.requests.client, widget.requests.owner),
+      ) || !valid(token)) return;
       await widget.requests.create(
         classId,
         widget.subject!,
@@ -353,10 +360,19 @@ class _NoteRequestsScreenState extends State<NoteRequestsScreen>
       } else {
         final subject = current['subject_id'] as String,
             year = current['year_id'] as String;
-        final bookId = await local.nextLiveId(local.managedId(subject, year));
-        final count = await local.dailyPageCount(bookId, date);
+        final catalog = await loadNotebookTypes(
+          widget.requests.client,
+          widget.requests.owner,
+        );
+        final contextRow = {...current, 'name': current['subject_name']};
+        final books = (await subjectBooks(
+          local,
+          catalog,
+          contextRow,
+          date,
+        )).where((b) => b.pageCount > 0).toList();
         if (!valid(token)) return;
-        if (count == 0) {
+        if (books.isEmpty) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text(
@@ -366,7 +382,13 @@ class _NoteRequestsScreenState extends State<NoteRequestsScreen>
           );
           return;
         }
-        final entry = await local.ensureDailyEntry(bookId, date);
+        final booked = await chooseSubjectBook(
+          context,
+          books,
+          title: 'Mitschrift zum Teilen auswählen',
+        );
+        if (booked == null || !valid(token)) return;
+        final entry = await local.ensureDailyEntry(booked.bookId, date);
         if (!valid(token)) return;
         await Navigator.push<void>(
           context,
@@ -378,6 +400,8 @@ class _NoteRequestsScreenState extends State<NoteRequestsScreen>
               verify: widget.verify,
               preferredShareClass: current['class_id'] as String,
               preferredShareYear: year,
+              dailyShareSubject: subject,
+              notebookLabel: booked.type.id == null ? null : booked.type.label,
             ),
           ),
         );
@@ -400,6 +424,36 @@ class _NoteRequestsScreenState extends State<NoteRequestsScreen>
           widget.onChanged?.call();
           await load();
         }
+      }
+    }
+  }
+
+  Future<void> moderate(RequestRow row, CommunityAction action) async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      final result = await performCommunityAction(
+        context, CommunitySafety(widget.requests.client, widget.requests.owner), action,
+        kind: 'request', id: row['id'] as String,
+        name: row['requester_name'] as String? ?? 'Klassenmitglied',
+        revision: row['requested_at'] as String?,
+      );
+      if (!mounted) return;
+      if (result != CommunityResult.cancelled) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(result == CommunityResult.blocked
+            ? 'Benutzer blockiert.' : 'Meldung wurde an die Administration gesendet.'),
+        ));
+        widget.onChanged?.call();
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(communityActionError(e))),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => busy = false);
+        await load();
       }
     }
   }
@@ -499,7 +553,11 @@ class _NoteRequestsScreenState extends State<NoteRequestsScreen>
               subtitle: Text(
                 [if (!mine) row['requester_name'], _classLabel(row)].join('\n'),
               ),
-              trailing: const Icon(Icons.chevron_right),
+              trailing: mine ? const Icon(Icons.chevron_right) : CommunityMenu(
+                request: true,
+                enabled: !busy && !loading,
+                onSelected: (action) => moderate(row, action),
+              ),
               onTap: busy || loading ? null : () => open(row),
             ),
             Padding(

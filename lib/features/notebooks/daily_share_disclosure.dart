@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'daily_share_context.dart';
+import '../safety/community_safety.dart';
 
 /// A compact, independently expandable list of received notes for one
 /// date/subject/school year. Expansion state holds no foreign note content.
@@ -10,11 +11,15 @@ class DailyShareDisclosure extends StatelessWidget {
     required this.contextKey,
     required this.shares,
     required this.onOpen,
+    this.showTypes = false,
+    this.onModerate,
   });
 
   final DailyShareKey contextKey;
   final List<DailyShare> shares;
   final ValueChanged<DailyShare>? onOpen;
+  final bool showTypes;
+  final void Function(DailyShare, CommunityAction)? onModerate;
 
   @override
   Widget build(BuildContext context) {
@@ -41,9 +46,11 @@ class DailyShareDisclosure extends StatelessWidget {
             leading: const Icon(Icons.description_outlined, size: 20),
             title: Text(share.author),
             subtitle: Text(
-              '${share.className} · ${share.pageCount} ${share.pageCount == 1 ? 'Seite' : 'Seiten'}',
+              '${share.className}${showTypes || share.typeName != null ? ' · ${share.typeName ?? 'Allgemein'}' : ''} · ${share.pageCount} ${share.pageCount == 1 ? 'Seite' : 'Seiten'}',
             ),
-            trailing: const Icon(Icons.chevron_right),
+            trailing: onModerate == null
+                ? const Icon(Icons.chevron_right)
+                : CommunityMenu(onSelected: (action) => onModerate!(share, action)),
             onTap: onOpen == null ? null : () => onOpen!(share),
           ),
       ],

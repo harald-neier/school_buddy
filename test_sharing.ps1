@@ -2,15 +2,19 @@
 # and a NEW dummy note containing at least two synchronized image pages.
 param(
     [Parameter(Mandatory = $true)][string]$ProjectUrl,
-    [Parameter(Mandatory = $true)][string]$PublishableKey
+    [Parameter(Mandatory = $true)][string]$PublishableKey,
+    [switch]$CommunitySafety
 )
 $ErrorActionPreference = 'Stop'
 $ProjectUrl = $ProjectUrl.TrimEnd('/')
 if (-not $ProjectUrl.StartsWith('https://')) { throw 'Use an HTTPS Supabase project URL.' }
 
 function New-TestSession([string]$Label) {
-    $credential = Get-Credential -Message "$Label (test account)"
-    if ($null -eq $credential) { throw 'Cancelled.' }
+    Write-Host "$Label (test account)"
+    $email = Read-Host 'E-Mail-Adresse'
+    $password = Read-Host 'Passwort' -AsSecureString
+    if ([string]::IsNullOrWhiteSpace($email) -or $password.Length -eq 0) { throw 'Cancelled.' }
+    $credential = [System.Management.Automation.PSCredential]::new($email,$password)
     $body = @{
         email = $credential.UserName
         password = $credential.GetNetworkCredential().Password
@@ -23,7 +27,7 @@ function New-TestSession([string]$Label) {
             Id = [string]$login.user.id
             Headers = @{ apikey = $PublishableKey; Authorization = "Bearer $($login.access_token)" }
         }
-    } finally { $body = $null; $credential = $null }
+    } finally { $body = $null; $credential = $null; $password.Dispose() }
 }
 
 function Invoke-SbRpc($Session, [string]$Name, [hashtable]$Parameters = @{}) {
@@ -72,6 +76,14 @@ Write-Host 'Use only disposable test accounts and a new dummy note. The script c
 $owner = New-TestSession 'Owner'
 $member = New-TestSession 'Classmate'
 $outsider = New-TestSession 'Member of another class'
+$operator = $null
+if ($CommunitySafety) {
+    $operator = New-TestSession 'Operator (admin, not a member of the shared class)'
+    Test-Assert (@($owner.Id,$member.Id,$outsider.Id) -notcontains $operator.Id) 'Distinct operator account'
+    $status = Invoke-SbRpc $operator 'sb_access_status'
+    Test-Assert ($status.admin -eq $true -and $status.blocked -ne $true) 'Operator is active administrator'
+}
+
 Test-Assert (@(@($owner.Id,$member.Id,$outsider.Id) | Select-Object -Unique).Count -eq 3) 'Three different accounts'
 $ownerClasses = @(Invoke-SbRpc $owner 'sb_share_classes')
 $memberClasses = @(Invoke-SbRpc $member 'sb_share_classes')
@@ -100,6 +112,8 @@ try {
     $params = @{ p_entry = [string]$entry.id; p_class = [string]$target.id; p_year = [string]$target.year_id; p_pages = @([string]$one.id) }
     Test-Denied { Invoke-SbRpc $member 'sb_publish_note' $params } 'Classmate cannot publish somebody else''s note'
     Test-Denied { Invoke-SbRpc $outsider 'sb_publish_note' $params } 'Outsider cannot publish to the test class'
+    # Explicitly accept the rules for the disposable test account only.
+    $null = Invoke-SbRpc $owner 'sb_accept_community_terms' @{ p_version = 1 }
     $shareId = [string](Invoke-SbRpc $owner 'sb_publish_note' $params)
     $shareId = $shareId.Trim('"')
     if (-not $shareId) { throw 'Publication returned no share ID. Check My Shares manually.' }
@@ -123,6 +137,45 @@ try {
     $null = Invoke-SbRpc $member 'sb_revoke_note_share' @{ p_share=$shareId }
     $null = Invoke-SbRpc $member 'sb_read_shared_note' @{ p_share=$shareId }
     Write-Host 'PASS: Classmate cannot revoke the owner''s share' -ForegroundColor Green
+
+    if ($CommunitySafety) {
+        $operatorClasses = @(Invoke-SbRpc $operator 'sb_share_classes')
+        Test-Assert ($target.id -notin $operatorClasses.id) 'Operator is not a class member'
+        Test-Denied { Get-TestImage $operator $one.storage_path } 'Operator cannot read unreported share'
+        $reportParams = @{
+            p_kind='share'; p_source=$shareId; p_subject='content'; p_reason='other'
+            p_detail='School Buddy disposable integration test'; p_revision=$detail.shared_at
+        }
+        Test-Denied { Invoke-SbRpc $outsider 'sb_report_community_content' $reportParams } 'Outsider cannot report by guessed ID'
+        $reportId = [string](Invoke-SbRpc $member 'sb_report_community_content' $reportParams)
+        $reportId = $reportId.Trim('"')
+        Test-Assert ([bool]$reportId) 'Report recorded'
+        $retry = [string](Invoke-SbRpc $member 'sb_report_community_content' $reportParams)
+        Test-Assert ($retry.Trim('"') -eq $reportId) 'Report retry idempotent'
+        Test-Denied { Invoke-SbRpc $member 'sb_admin_read_report_pages' @{p_report=$reportId} } 'Student cannot preview report'
+        $preview = @(Invoke-SbRpc $operator 'sb_admin_read_report_pages' @{p_report=$reportId})
+        Test-Assert ($preview.Count -eq 1 -and $preview[0].page_id -eq $one.id) 'Operator sees exact reported share only'
+        Get-TestImage $operator $one.storage_path
+        Test-Denied { Get-TestImage $operator $private.storage_path } 'Operator cannot read private unshared image'
+        $null = Invoke-SbRpc $member 'sb_block_community_member' @{p_kind='share';p_source=$shareId}
+        try {
+            Test-Denied { Invoke-SbRpc $member 'sb_read_shared_note' @{p_share=$shareId} } 'Blocked manifest'
+            Test-Denied { Get-TestImage $member $one.storage_path } 'Blocked actual Storage GET'
+            Get-TestImage $owner $one.storage_path
+        } finally {
+            $null = Invoke-SbRpc $member 'sb_unblock_community_member' @{p_member=$owner.Id}
+        }
+        Get-TestImage $member $one.storage_path
+        Test-Denied { Invoke-SbRpc $member 'sb_admin_review_community_report' @{p_report=$reportId;p_action='removed'} } 'Student cannot moderate'
+        $null = Invoke-SbRpc $operator 'sb_admin_review_community_report' @{p_report=$reportId;p_action='removed'}
+        Test-Denied { Get-TestImage $member $one.storage_path } 'Removed image denied to recipient'
+        Test-Denied { Get-TestImage $operator $one.storage_path } 'Closed report image denied to operator'
+        Test-Denied { Invoke-SbRpc $owner 'sb_publish_note' $params } 'Removed note cannot be re-shared in same context'
+        Get-TestImage $owner $one.storage_path
+        Write-Host 'PASS: safety moderation and real Storage GET; dummy report retained for audit.' -ForegroundColor Green
+        $shareId = $null
+        return
+    }
 
     $null = Invoke-SbRpc $owner 'sb_revoke_note_share' @{ p_share=$shareId }
     Test-Denied { Invoke-SbRpc $member 'sb_read_shared_note' @{ p_share=$shareId } } 'Manifest is denied after revocation'

@@ -132,7 +132,7 @@ class SchoolStore {
     );
   }
 
-  String managedId(String subject, String year) => _uuid.v5('6ba7b811-9dad-11d1-80b4-00c04fd430c8', 'school-buddy/$year/$subject');
+  String managedId(String subject, String year, {String? typeId}) => _uuid.v5('6ba7b811-9dad-11d1-80b4-00c04fd430c8', 'school-buddy/$year/$subject${typeId == null ? '' : '/$typeId'}');
   Future<String> nextLiveId(String base, {String prefix = ''}) async {
     var id = base;
     while (await isHidden('$prefix$id')) {
@@ -140,17 +140,20 @@ class SchoolStore {
     }
     return id;
   }
-  Future<Notebook> ensureManagedNotebook(String subject, String year, String name, int color, String symbol, {bool recreate = false}) async {
+  Future<Notebook> ensureManagedNotebook(String subject, String year, String name, int color, String symbol, {bool recreate = false, String? typeId}) async {
     return _transaction('ensureManagedNotebook', () async {
-      final base = managedId(subject, year);
+      final base = managedId(subject, year, typeId: typeId);
       final id = await nextLiveId(base);
       if (id != base && !recreate && (await _select('SELECT id FROM notebooks WHERE id=?', [id])).isEmpty) {
         return Notebook(id, name, color, symbol);
       }
       final existing = await _select('SELECT n.name,n.color,m.symbol FROM notebooks n LEFT JOIN managed_notebooks m ON m.id=n.id WHERE n.id=?', [id]);
-      if (existing.isEmpty) await saveNotebook(id, name, color);
+      if (existing.isEmpty || (typeId != null &&
+          (existing.first['name'] != name || existing.first['color'] != color))) {
+        await saveNotebook(id, name, color);
+      }
       if (existing.isEmpty || existing.first['symbol'] != symbol) await _db.customStatement('INSERT INTO managed_notebooks(id,symbol) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET symbol=excluded.symbol', [id,symbol]);
-      return Notebook(id, existing.isEmpty ? name : existing.first['name'] as String, existing.isEmpty ? color : existing.first['color'] as int, symbol);
+      return Notebook(id, existing.isEmpty || typeId != null ? name : existing.first['name'] as String, existing.isEmpty || typeId != null ? color : existing.first['color'] as int, symbol);
     });
   }
   Future<NoteEntry> ensureDailyEntry(String notebook, String date) async {
@@ -208,6 +211,11 @@ class SchoolStore {
       return changed;
     });
   }
+  Future<List<Map<String, Object?>>> dailyPageCountsSnapshot() =>
+      _select('SELECT e.notebook_id,e.date,COUNT(*) AS n FROM entries e JOIN pages p ON p.entry_id=e.id GROUP BY e.notebook_id,e.date', []);
+  Future<List<Map<String, Object?>>> dailyNoNotesSnapshot() =>
+      _select('SELECT notebook_id,date FROM no_notes', []);
+
   Future<int> dailyPageCount(String book, String date) async =>
       (await _select('SELECT COUNT(*) AS n FROM pages p JOIN entries e ON e.id=p.entry_id WHERE e.notebook_id=? AND e.date=?', [book,date])).first['n'] as int;
 

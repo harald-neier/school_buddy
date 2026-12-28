@@ -18,6 +18,8 @@ import 'shared_image_request.dart';
 import 'shared_copy_plan.dart';
 import 'note_requests.dart';
 import 'daily_share_target.dart';
+import 'notebook_types.dart';
+import '../safety/community_safety.dart';
 
 typedef ShareRow = Map<String, dynamic>;
 
@@ -77,20 +79,32 @@ class NoteSharing {
         }),
       );
 
-  Future<List<ShareRow>> forDates(String from, String to) async =>
-      shareRows(await _rpc('sb_list_context_note_shares', {
-        'p_from': from,
-        'p_to': to,
-      }));
+  Future<List<ShareRow>> forDates(String from, String to) async => shareRows(
+    await _rpc('sb_list_context_note_shares', {'p_from': from, 'p_to': to}),
+  );
 
-  Future<ShareRow> dailyStatus(String from, String to) async =>
-      ShareRow.from(await _rpc('sb_daily_share_status', {
-        'p_from': from,
-        'p_to': to,
-      }) as Map);
+  Future<ShareRow> dailyStatus(String from, String to) async => ShareRow.from(
+    await _rpc('sb_daily_share_status', {'p_from': from, 'p_to': to}) as Map,
+  );
 
   Future<ShareRow> read(String id) async =>
       ShareRow.from(await _rpc('sb_read_shared_note', {'p_share': id}) as Map);
+
+  Future<List<ShareRow>> reportPages(String id) async => shareRows(
+    await _rpc('sb_admin_read_report_pages', {'p_report': id}),
+  );
+
+  Future<List<ShareRow>> ownShares({
+    String? entry,
+    String? book,
+    String? date,
+  }) async => shareRows(
+    await _rpc('sb_own_note_shares', {
+      'p_entry': entry,
+      'p_book': book,
+      'p_date': date,
+    }),
+  );
 
   Future<void> revoke(String id) async {
     await _rpc('sb_revoke_note_share', {'p_share': id});
@@ -148,6 +162,9 @@ String _catalogClass(ShareRow row) =>
 
 String _publishFailure(Object error) {
   if (error is PostgrestException) {
+    if (error.details == 'SB_MODERATED' || error.details == 'SB_TERMS_REQUIRED') {
+      return communityActionError(error);
+    }
     if (error.code == '22023') {
       return 'Nicht alle ausgewählten Seiten sind in der Cloud verfügbar. '
           'Bitte zuerst synchronisieren und danach erneut versuchen.';
@@ -169,7 +186,9 @@ class ShareNoteScreen extends StatefulWidget {
     required this.client,
     required this.store,
     required this.entry,
-    this.preferredClass, this.preferredYear, this.dailySubject,
+    this.preferredClass,
+    this.preferredYear,
+    this.dailySubject,
   });
   final String? preferredClass, preferredYear, dailySubject;
   final SupabaseClient client;
@@ -206,7 +225,8 @@ class _ShareNoteScreenState extends State<ShareNoteScreen> {
       final targets = await sharing.classes();
       String? defaultClass;
       if (widget.preferredClass == null &&
-          widget.preferredYear != null && widget.dailySubject != null) {
+          widget.preferredYear != null &&
+          widget.dailySubject != null) {
         final year = widget.preferredYear!;
         var weekRows = <ShareRow>[];
         // No extra RPC for the ordinary single-class case. If the year has
@@ -219,17 +239,28 @@ class _ShareNoteScreenState extends State<ShareNoteScreen> {
             // Existing explicit class selection remains available.
           }
         }
-        defaultClass = dailyShareClass(activeClasses: targets,
-          year: year, subject: widget.dailySubject!,
-          date: widget.entry.date, weekRows: weekRows);
+        defaultClass = dailyShareClass(
+          activeClasses: targets,
+          year: year,
+          subject: widget.dailySubject!,
+          date: widget.entry.date,
+          weekRows: weekRows,
+        );
       }
       final localPages = await widget.store.pages(widget.entry.id);
       final alias = await widget.store.cloudEntryId(widget.entry.id);
       sharing.checkAccount();
       if (!mounted) return;
       setState(() {
-        classes = widget.preferredClass == null ? targets : targets.where((r) =>
-          r['id'] == widget.preferredClass && r['year_id'] == widget.preferredYear).toList();
+        classes = widget.preferredClass == null
+            ? targets
+            : targets
+                  .where(
+                    (r) =>
+                        r['id'] == widget.preferredClass &&
+                        r['year_id'] == widget.preferredYear,
+                  )
+                  .toList();
         pages = localPages.where((p) => p.origin == null).toList();
         importedPages = localPages.length - pages.length;
         cloudId = alias;
@@ -243,7 +274,8 @@ class _ShareNoteScreenState extends State<ShareNoteScreen> {
         }
         if (!classChosenManually) {
           classId = widget.preferredClass != null && classes.length == 1
-              ? widget.preferredClass : defaultClass;
+              ? widget.preferredClass
+              : defaultClass;
         }
       });
     } catch (_) {
@@ -309,6 +341,9 @@ class _ShareNoteScreenState extends State<ShareNoteScreen> {
       message = null;
     });
     try {
+      if (!await ensureCommunityTerms(
+        context, CommunitySafety(sharing.client, sharing.owner),
+      ) || !mounted) return;
       sharing.checkAccount();
       final live = await widget.store.pageIds(widget.entry.id);
       final alias = await widget.store.cloudEntryId(widget.entry.id);
@@ -320,7 +355,7 @@ class _ShareNoteScreenState extends State<ShareNoteScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Mitschrift freigegeben. Unter „Klassenfreigaben“ kannst du sie widerrufen.',
+            'Mitschrift freigegeben. Du kannst die Freigabe am Tag, in der Mitschrift oder unter „Klassenfreigaben“ widerrufen.',
           ),
         ),
       );
@@ -398,14 +433,21 @@ class _ShareNoteScreenState extends State<ShareNoteScreen> {
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Übernahme in eigene Hefte erlauben'),
-                  subtitle: const Text('Gespeicherte Kopien bleiben auch nach einem Widerruf erhalten.'),
+                  subtitle: const Text(
+                    'Gespeicherte Kopien bleiben auch nach einem Widerruf erhalten.',
+                  ),
                   value: allowCopy,
-                  onChanged: saving ? null : (value) => setState(() => allowCopy = value == true),
+                  onChanged: saving
+                      ? null
+                      : (value) => setState(() => allowCopy = value == true),
                 ),
-                if (importedPages > 0) const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8),
-                  child: Text('Übernommene Seiten werden nicht erneut freigegeben.'),
-                ),
+                if (importedPages > 0)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      'Übernommene Seiten werden nicht erneut freigegeben.',
+                    ),
+                  ),
                 const SizedBox(height: 12),
                 Row(
                   children: [
@@ -432,7 +474,11 @@ class _ShareNoteScreenState extends State<ShareNoteScreen> {
                   ],
                 ),
                 if (pages.isEmpty)
-                  Text(importedPages > 0 ? 'Keine eigenen Seiten zur Freigabe vorhanden.' : 'Diese Mitschrift enthält keine Seiten.'),
+                  Text(
+                    importedPages > 0
+                        ? 'Keine eigenen Seiten zur Freigabe vorhanden.'
+                        : 'Diese Mitschrift enthält keine Seiten.',
+                  ),
                 if (selectedPages.length > 200)
                   const Text('Maximal 200 Seiten pro Freigabe auswählen.'),
                 for (var i = 0; i < pages.length; i++)
@@ -510,6 +556,7 @@ class SharedNotesScreen extends StatefulWidget {
 class _SharedNotesScreenState extends State<SharedNotesScreen>
     with WidgetsBindingObserver {
   late final sharing = NoteSharing(widget.client, widget.owner);
+  late final safety = CommunitySafety(widget.client, widget.owner);
   static const pageSize = 40;
   List<ShareRow> rows = [];
   bool mine = false, loading = true, revoking = false, foreground = true;
@@ -648,11 +695,56 @@ class _SharedNotesScreenState extends State<SharedNotesScreen>
     }
   }
 
+  Future<void> safetyCenter() async {
+    await Navigator.push<void>(context, MaterialPageRoute<void>(
+      builder: (_) => CommunitySafetyScreen(safety: safety),
+    ));
+    if (mounted) {
+      widget.onChanged?.call();
+      await load();
+    }
+  }
+
+  Future<void> moderate(ShareRow row, CommunityAction action) async {
+    if (revoking) return;
+    setState(() => revoking = true);
+    try {
+      final result = await performCommunityAction(
+        context, safety, action,
+        kind: 'share', id: row['id'] as String,
+        name: row['author_name'] as String? ?? 'Klassenmitglied',
+        revision: row['shared_at'] as String?,
+      );
+      if (!mounted) return;
+      if (result != CommunityResult.cancelled) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(result == CommunityResult.blocked
+            ? 'Benutzer blockiert.' : 'Meldung wurde an die Administration gesendet.'),
+        ));
+        widget.onChanged?.call();
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(communityActionError(e))),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => revoking = false);
+        await load();
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       title: const Text('Klassenfreigaben'),
       actions: [
+        IconButton(
+          tooltip: 'Sicherheit',
+          onPressed: revoking ? null : safetyCenter,
+          icon: const Icon(Icons.shield_outlined),
+        ),
         IconButton(
           tooltip: 'Aktualisieren',
           onPressed: revoking ? null : () => load(),
@@ -681,12 +773,21 @@ class _SharedNotesScreenState extends State<SharedNotesScreen>
         ),
         const SizedBox(height: 8),
         OutlinedButton.icon(
-          onPressed: revoking ? null : () async {
-            await Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) =>
-              NoteRequestsScreen(requests: NoteRequests(widget.client, widget.owner),
-                verify: widget.verify, onChanged: widget.onChanged)));
-            if (mounted) unawaited(load(silent: true));
-          },
+          onPressed: revoking
+              ? null
+              : () async {
+                  await Navigator.push<void>(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => NoteRequestsScreen(
+                        requests: NoteRequests(widget.client, widget.owner),
+                        verify: widget.verify,
+                        onChanged: widget.onChanged,
+                      ),
+                    ),
+                  );
+                  if (mounted) unawaited(load(silent: true));
+                },
           icon: const Icon(Icons.inbox),
           label: const Text('Anfragen'),
         ),
@@ -730,7 +831,10 @@ class _SharedNotesScreenState extends State<SharedNotesScreen>
                       icon: const Icon(Icons.link_off),
                       onPressed: revoking ? null : () => revoke(row),
                     )
-                  : const Icon(Icons.chevron_right),
+                  : CommunityMenu(
+                      enabled: !revoking && row['active'] == true,
+                      onSelected: (action) => moderate(row, action),
+                    ),
             ),
           ),
         if (offset > 0 || rows.length == pageSize)
@@ -768,11 +872,30 @@ class _SharedNotesScreenState extends State<SharedNotesScreen>
 /// The daily-plan context uses immutable IDs, never notebook labels.
 class DailyCopyTarget {
   const DailyCopyTarget({
-    required this.subjectId, required this.yearId, required this.date,
-    required this.name, required this.color, required this.symbol,
+    required this.subjectId,
+    required this.yearId,
+    required this.date,
+    required this.name,
+    required this.color,
+    required this.symbol,
+    this.types = const [],
+    this.incomingType,
   });
   final String subjectId, yearId, date, name, symbol;
   final int color;
+  final List<NotebookType> types;
+  final String? incomingType;
+
+  List<NotebookType> get choices => types.isNotEmpty
+      ? types
+      : [
+          NotebookType(
+            label: 'Allgemein',
+            name: name,
+            color: color,
+            symbol: symbol,
+          ),
+        ];
 }
 
 /// Online only. Keep at most the currently displayed image in memory and
@@ -783,10 +906,12 @@ class SharedNoteViewer extends StatefulWidget {
     required this.sharing,
     required this.shareId,
     this.copyTarget,
+    this.moderation = false,
   });
   final NoteSharing sharing;
   final String shareId;
   final DailyCopyTarget? copyTarget;
+  final bool moderation;
 
   @override
   State<SharedNoteViewer> createState() => _SharedNoteViewerState();
@@ -802,7 +927,7 @@ class _SharedNoteViewerState extends State<SharedNoteViewer>
   MemoryImage? image;
   String? imagePath, message;
   int index = 0, generation = 0;
-  bool foreground = true, checking = false, loading = true;
+  bool foreground = true, checking = false, loading = true, safetyBusy = false;
 
   @override
   void initState() {
@@ -890,7 +1015,13 @@ class _SharedNoteViewerState extends State<SharedNoteViewer>
       });
     var stage = 'Freigabe';
     try {
-      final result = await widget.sharing.read(widget.shareId);
+      final result = widget.moderation
+          ? <String, dynamic>{
+              'notebook_name': 'Gemeldete Mitschrift',
+              'is_mine': true,
+              'pages': await widget.sharing.reportPages(widget.shareId),
+            }
+          : await widget.sharing.read(widget.shareId);
       if (!valid(token)) return;
       final available = shareRows(result['pages']);
       if (available.isEmpty) throw StateError('Freigabe nicht verfügbar.');
@@ -935,7 +1066,9 @@ class _SharedNoteViewerState extends State<SharedNoteViewer>
         invalidate(
           stage == 'Bild'
               ? 'Die Freigabe ist vorhanden, aber das Bild konnte nicht geladen werden ($code).'
-              : 'Die Freigabe konnte nicht geladen werden ($code).',
+              : widget.moderation
+                ? 'Die gemeldete Version ist nicht mehr verfügbar.'
+                : 'Die Freigabe konnte nicht geladen werden ($code).',
         );
         unawaited(
           Diagnostics.record(
@@ -953,22 +1086,67 @@ class _SharedNoteViewerState extends State<SharedNoteViewer>
 
   Future<void> copyPages() async {
     final metadata = note;
-    if (loading || metadata?['allow_copy'] != true ||
-        metadata?['is_mine'] != false || pages.isEmpty) return;
+    if (widget.moderation || safetyBusy || loading ||
+        metadata?['allow_copy'] != true ||
+        metadata?['is_mine'] != false ||
+        pages.isEmpty)
+      return;
     final pageId = pages[index]['page_id'] as String;
-    final result = await Navigator.push<int>(context, MaterialPageRoute<int>(
-      builder: (_) => _SharedPageCopyScreen(
-        sharing: widget.sharing, shareId: widget.shareId,
-        initialPageId: pageId,
-        target: widget.copyTarget,
+    final result = await Navigator.push<int>(
+      context,
+      MaterialPageRoute<int>(
+        builder: (_) => _SharedPageCopyScreen(
+          sharing: widget.sharing,
+          shareId: widget.shareId,
+          initialPageId: pageId,
+          target: widget.copyTarget,
+        ),
       ),
-    ));
+    );
     if (mounted && result != null) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
-        result == 0 ? 'Alle ausgewählten Seiten sind bereits in deinem Heft.' :
-          '$result ${result == 1 ? 'Seite übernommen' : 'Seiten übernommen'}',
-      )));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            result == 0
+                ? 'Alle ausgewählten Seiten sind bereits in deinem Heft.'
+                : '$result ${result == 1 ? 'Seite übernommen' : 'Seiten übernommen'}',
+          ),
+        ),
+      );
       unawaited(load());
+    }
+  }
+
+  Future<void> moderate(CommunityAction action) async {
+    final metadata = note;
+    if (widget.moderation || safetyBusy || metadata == null ||
+        metadata['is_mine'] != false) return;
+    setState(() => safetyBusy = true);
+    try {
+      final result = await performCommunityAction(
+        context, CommunitySafety(widget.sharing.client, widget.sharing.owner), action,
+        kind: 'share', id: widget.shareId,
+        name: metadata['author_name'] as String? ?? 'Klassenmitglied',
+        revision: metadata['shared_at'] as String?,
+      );
+      if (!mounted) return;
+      if (result == CommunityResult.blocked) {
+        invalidate('Benutzer blockiert.');
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Benutzer blockiert.')),
+        );
+        if (ModalRoute.of(context)?.isCurrent == true) Navigator.pop(context);
+      } else if (result == CommunityResult.reported) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Meldung wurde an die Administration gesendet.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(communityActionError(e))),
+      );
+    } finally {
+      if (mounted) setState(() => safetyBusy = false);
     }
   }
 
@@ -984,16 +1162,21 @@ class _SharedNoteViewerState extends State<SharedNoteViewer>
               : '${metadata['notebook_name']}',
         ),
         actions: [
+          if (!widget.moderation && metadata?['is_mine'] == false)
+            CommunityMenu(
+              enabled: !safetyBusy,
+              onSelected: moderate,
+            ),
           IconButton(
             tooltip: 'Zugriff erneut prüfen',
             icon: const Icon(Icons.refresh),
-            onPressed: loading ? null : () => load(),
+            onPressed: loading || safetyBusy ? null : () => load(),
           ),
         ],
       ),
       body: Column(
         children: [
-          if (metadata != null)
+          if (metadata != null && !widget.moderation)
             Padding(
               padding: const EdgeInsets.all(8),
               child: Text(
@@ -1005,7 +1188,7 @@ class _SharedNoteViewerState extends State<SharedNoteViewer>
           if (metadata != null && metadata['is_mine'] == false)
             if (metadata['allow_copy'] == true)
               OutlinedButton.icon(
-                onPressed: loading || pages.isEmpty ? null : copyPages,
+                onPressed: loading || safetyBusy || pages.isEmpty ? null : copyPages,
                 icon: const Icon(Icons.content_copy),
                 label: const Text('Seiten übernehmen'),
               )
@@ -1103,7 +1286,9 @@ class _SharedPageCopyScreenState extends State<_SharedPageCopyScreen>
   StreamSubscription<AuthState>? auth;
 
   bool valid(int token) =>
-      mounted && foreground && token == generation &&
+      mounted &&
+      foreground &&
+      token == generation &&
       widget.sharing.client.auth.currentUser?.id == widget.sharing.owner;
 
   @override
@@ -1111,7 +1296,8 @@ class _SharedPageCopyScreenState extends State<_SharedPageCopyScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     auth = widget.sharing.client.auth.onAuthStateChange.listen((_) {
-      if (mounted && widget.sharing.client.auth.currentUser?.id != widget.sharing.owner) {
+      if (mounted &&
+          widget.sharing.client.auth.currentUser?.id != widget.sharing.owner) {
         invalidate('Konto gewechselt.');
       }
     });
@@ -1157,18 +1343,22 @@ class _SharedPageCopyScreenState extends State<_SharedPageCopyScreen>
       throw StateError('Das Datum der Freigabe wurde geändert.');
     }
     final contexts = await widget.sharing.forDates(target.date, target.date);
-    if (!contexts.any((row) =>
-        row['id'] == widget.shareId &&
-        row['subject_id'] == target.subjectId &&
-        row['year_id'] == target.yearId &&
-        row['note_date'] == target.date)) {
+    if (!contexts.any(
+      (row) =>
+          row['id'] == widget.shareId &&
+          row['subject_id'] == target.subjectId &&
+          row['year_id'] == target.yearId &&
+          row['note_date'] == target.date &&
+          row['type_id'] == target.incomingType,
+    )) {
       throw StateError('Freigabe passt nicht mehr zum Tagesplan.');
     }
   }
 
   void requirePermission(ShareRow manifest) {
     if (manifest['id'] != widget.shareId ||
-        manifest['allow_copy'] != true || manifest['is_mine'] != false) {
+        manifest['allow_copy'] != true ||
+        manifest['is_mine'] != false) {
       throw StateError('Übernahme nicht freigegeben.');
     }
   }
@@ -1205,21 +1395,36 @@ class _SharedPageCopyScreenState extends State<_SharedPageCopyScreen>
         note = result;
         pages = available;
         notebooks = localBooks;
-        if (!notebooks.any((b) => b.id == bookId)) bookId = null;
+        final target = widget.target;
+        if (target != null) {
+          if (!target.choices.any((b) => b.key == bookId)) {
+            bookId = suggestedNotebookType(target.choices, target.incomingType);
+          }
+        } else if (!notebooks.any((b) => b.id == bookId)) {
+          bookId = null;
+        }
         if (available.any((p) => p['page_id'] == widget.initialPageId)) {
           selected.add(widget.initialPageId);
         }
       });
     } catch (e) {
-      if (valid(token)) invalidate('Übernahme derzeit nicht verfügbar (${_shareFailureCode(e)}).');
+      if (valid(token))
+        invalidate(
+          'Übernahme derzeit nicht verfügbar (${_shareFailureCode(e)}).',
+        );
     } finally {
       if (valid(token)) setState(() => loading = false);
     }
   }
 
-  bool get canSave => !saving && !loading && foreground && note != null &&
-      (widget.target != null || bookId != null) &&
-      selected.isNotEmpty && selected.length <= SharedCopyPlan.maxPages;
+  bool get canSave =>
+      !saving &&
+      !loading &&
+      foreground &&
+      note != null &&
+      bookId != null &&
+      selected.isNotEmpty &&
+      selected.length <= SharedCopyPlan.maxPages;
 
   void toggle(String id, bool value) {
     if (saving || loading) return;
@@ -1251,9 +1456,14 @@ class _SharedPageCopyScreenState extends State<_SharedPageCopyScreen>
       if (!valid(token)) throw StateError('Übernahme unterbrochen.');
       widget.sharing.checkAccount();
     }
+
     try {
       check();
-      final initial = SharedCopyPlan.fromManifest(widget.shareId, displayed, picked);
+      final initial = SharedCopyPlan.fromManifest(
+        widget.shareId,
+        displayed,
+        picked,
+      );
       final fresh = await widget.sharing.read(widget.shareId);
       initial.verifyUnchanged(fresh);
       await checkTarget(fresh);
@@ -1283,18 +1493,38 @@ class _SharedPageCopyScreenState extends State<_SharedPageCopyScreen>
       store = local;
       await local.open();
       check();
-      final book = target == null ? destinationId! :
-        (await local.ensureManagedNotebook(target.subjectId, target.yearId,
-          target.name, target.color, target.symbol, recreate: true)).id;
+      final String book;
+      if (target == null) {
+        book = destinationId!;
+      } else {
+        final selectedType = target.choices.firstWhere(
+          (b) => b.key == destinationId,
+        );
+        book = (await local.ensureManagedNotebook(
+          target.subjectId,
+          target.yearId,
+          selectedType.name,
+          selectedType.color,
+          selectedType.symbol,
+          typeId: selectedType.id,
+          recreate: true,
+        )).id;
+      }
       check();
-      imported = await local.copySharedPages(book, plan.date, drafts,
-        stillAuthorized: () => valid(token));
+      imported = await local.copySharedPages(
+        book,
+        plan.date,
+        drafts,
+        stillAuthorized: () => valid(token),
+      );
       if (imported > 0) SchoolStore.cloudChanges(widget.sharing.owner);
     } catch (e) {
       if (mounted && valid(token)) {
-        setState(() => message = e is StateError
-          ? '${e.message} Bitte aktualisieren und erneut versuchen.'
-          : 'Übernahme fehlgeschlagen (${_shareFailureCode(e)}). Es wurde keine unvollständige Auswahl gespeichert.');
+        setState(
+          () => message = e is StateError
+              ? '${e.message} Bitte aktualisieren und erneut versuchen.'
+              : 'Übernahme fehlgeschlagen (${_shareFailureCode(e)}). Es wurde keine unvollständige Auswahl gespeichert.',
+        );
       }
     } finally {
       drafts.clear();
@@ -1323,78 +1553,296 @@ class _SharedPageCopyScreenState extends State<_SharedPageCopyScreen>
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Seiten übernehmen'),
-          actions: [IconButton(
-            tooltip: 'Freigabe erneut prüfen',
-            onPressed: saving || loading ? null : load,
-            icon: const Icon(Icons.refresh),
-          )],
+          actions: [
+            IconButton(
+              tooltip: 'Freigabe erneut prüfen',
+              onPressed: saving || loading ? null : load,
+              icon: const Icon(Icons.refresh),
+            ),
+          ],
         ),
-        body: loading ? const Center(child: CircularProgressIndicator()) :
-          ListView(padding: const EdgeInsets.all(16), children: [
-            if (info != null) ...[
-              Text('${info['author_name']} · ${pageDateLabel(info['note_date'] as String)}',
-                style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 12),
-              const Text('Zielheft'),
-              if (target != null)
-                ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.menu_book),
-                  title: Text(target.name), subtitle: Text(pageDateLabel(target.date)))
-              else if (notebooks.isEmpty)
-                const Text('Noch kein eigenes Schulheft vorhanden. Öffne zuerst den passenden Tagesplan.')
-              else
-                DropdownButton<String>(
-                  isExpanded: true,
-                  value: bookId,
-                  hint: const Text('Eigenes Heft auswählen'),
-                  items: [for (final book in notebooks)
-                    DropdownMenuItem(value: book.id, child: Text(book.name, overflow: TextOverflow.ellipsis))],
-                  onChanged: saving ? null : (v) => setState(() => bookId = v),
-                ),
-              const SizedBox(height: 8),
-              const Text('Die ausgewählten Seiten werden als persönliche Kopien am Datum der Freigabe gespeichert. Sie bleiben bei dir, auch wenn die Freigabe später widerrufen wird.'),
-              const SizedBox(height: 12),
-              Row(children: [
-                Expanded(child: Text('${selected.length} von ${pages.length} Seiten', style: Theme.of(context).textTheme.titleMedium)),
-                if (pages.length <= SharedCopyPlan.maxPages)
-                  TextButton(
-                    onPressed: saving ? null : () => setState(() {
-                      if (selected.length == pages.length) {
-                        selected.clear();
-                      } else {
-                        selected..clear()..addAll(pages.map((p) => p['page_id'] as String));
-                      }
-                    }),
-                    child: Text(selected.length == pages.length ? 'Keine' : 'Alle'),
-                  ),
-              ]),
-              if (pages.length > SharedCopyPlan.maxPages)
-                const Text('Maximal 20 Seiten pro Übernahme.'),
-              for (var i = 0; i < pages.length; i++)
-                CheckboxListTile(
-                  key: ValueKey(pages[i]['page_id']),
-                  title: Text('Seite ${i+1}'),
-                  value: selected.contains(pages[i]['page_id']),
-                  onChanged: saving || (!selected.contains(pages[i]['page_id']) &&
-                    selected.length >= SharedCopyPlan.maxPages) ? null :
-                    (v) => toggle(pages[i]['page_id'] as String, v == true),
-                ),
-            ],
-            if (saving) ...[
-              LinearProgressIndicator(value: selected.isEmpty ? null : progress / selected.length),
-              Text('$progress von ${selected.length} Seiten geladen'),
-            ],
-            if (message != null) Padding(padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Text(message!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
-          ]),
-        bottomNavigationBar: SafeArea(child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: FilledButton.icon(
-            onPressed: canSave ? save : null,
-            icon: const Icon(Icons.content_copy),
-            label: Text('${selected.length} ${selected.length == 1 ? 'Seite übernehmen' : 'Seiten übernehmen'}'),
+        body: loading
+            ? const Center(child: CircularProgressIndicator())
+            : ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  if (info != null) ...[
+                    Text(
+                      '${info['author_name']} · ${pageDateLabel(info['note_date'] as String)}',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 12),
+                    const Text('Zielheft'),
+                    if (target != null &&
+                        target.choices.length == 1 &&
+                        bookId != null)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.menu_book),
+                        title: Text(target.choices.single.name),
+                        subtitle: Text(pageDateLabel(target.date)),
+                      )
+                    else if (target != null)
+                      DropdownButton<String>(
+                        isExpanded: true,
+                        value: bookId,
+                        hint: const Text('Passendes Zielheft auswählen'),
+                        items: [
+                          for (final type in target.choices)
+                            DropdownMenuItem(
+                              value: type.key,
+                              child: Text(
+                                type.name,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: saving
+                            ? null
+                            : (v) => setState(() => bookId = v),
+                      )
+                    else if (notebooks.isEmpty)
+                      const Text(
+                        'Noch kein eigenes Schulheft vorhanden. Öffne zuerst den passenden Tagesplan.',
+                      )
+                    else
+                      DropdownButton<String>(
+                        isExpanded: true,
+                        value: bookId,
+                        hint: const Text('Eigenes Heft auswählen'),
+                        items: [
+                          for (final book in notebooks)
+                            DropdownMenuItem(
+                              value: book.id,
+                              child: Text(
+                                book.name,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: saving
+                            ? null
+                            : (v) => setState(() => bookId = v),
+                      ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Die ausgewählten Seiten werden als persönliche Kopien am Datum der Freigabe gespeichert. Sie bleiben bei dir, auch wenn die Freigabe später widerrufen wird.',
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${selected.length} von ${pages.length} Seiten',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                        if (pages.length <= SharedCopyPlan.maxPages)
+                          TextButton(
+                            onPressed: saving
+                                ? null
+                                : () => setState(() {
+                                    if (selected.length == pages.length) {
+                                      selected.clear();
+                                    } else {
+                                      selected
+                                        ..clear()
+                                        ..addAll(
+                                          pages.map(
+                                            (p) => p['page_id'] as String,
+                                          ),
+                                        );
+                                    }
+                                  }),
+                            child: Text(
+                              selected.length == pages.length
+                                  ? 'Keine'
+                                  : 'Alle',
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (pages.length > SharedCopyPlan.maxPages)
+                      const Text('Maximal 20 Seiten pro Übernahme.'),
+                    for (var i = 0; i < pages.length; i++)
+                      CheckboxListTile(
+                        key: ValueKey(pages[i]['page_id']),
+                        title: Text('Seite ${i + 1}'),
+                        value: selected.contains(pages[i]['page_id']),
+                        onChanged:
+                            saving ||
+                                (!selected.contains(pages[i]['page_id']) &&
+                                    selected.length >= SharedCopyPlan.maxPages)
+                            ? null
+                            : (v) => toggle(
+                                pages[i]['page_id'] as String,
+                                v == true,
+                              ),
+                      ),
+                  ],
+                  if (saving) ...[
+                    LinearProgressIndicator(
+                      value: selected.isEmpty
+                          ? null
+                          : progress / selected.length,
+                    ),
+                    Text('$progress von ${selected.length} Seiten geladen'),
+                  ],
+                  if (message != null)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Text(
+                        message!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+        bottomNavigationBar: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: FilledButton.icon(
+              onPressed: canSave ? save : null,
+              icon: const Icon(Icons.content_copy),
+              label: Text(
+                '${selected.length} ${selected.length == 1 ? 'Seite übernehmen' : 'Seiten übernehmen'}',
+              ),
+            ),
           ),
-        )),
+        ),
       ),
     );
   }
+}
+
+/// Fetch fresh owner-only management rows instead of using stale daily flags.
+/// The same screen can manage a day across several books or one exact entry.
+Future<void> showOwnShareManager(
+  BuildContext context,
+  NoteSharing sharing, {
+  required String title,
+  required Future<List<ShareRow>> Function() load,
+}) => Navigator.push<void>(
+  context,
+  MaterialPageRoute<void>(
+    builder: (_) =>
+        _OwnShareManager(sharing: sharing, title: title, load: load),
+  ),
+);
+
+class _OwnShareManager extends StatefulWidget {
+  const _OwnShareManager({
+    required this.sharing,
+    required this.title,
+    required this.load,
+  });
+  final NoteSharing sharing;
+  final String title;
+  final Future<List<ShareRow>> Function() load;
+
+  @override
+  State<_OwnShareManager> createState() => _OwnShareManagerState();
+}
+
+class _OwnShareManagerState extends State<_OwnShareManager> {
+  late Future<List<ShareRow>> data = widget.load();
+  bool busy = false;
+
+  Future<void> revoke(ShareRow row) async {
+    if (busy) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Freigabe widerrufen?'),
+        content: Text(
+          'Die Klasse ${row['class_name']} kann diese Mitschrift danach nicht mehr abrufen. Deine eigene Mitschrift und bereits gespeicherte Kopien bleiben erhalten.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Abbrechen'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Widerrufen'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted || busy) return;
+    setState(() => busy = true);
+    try {
+      await widget.sharing.revoke(row['id'] as String);
+    } catch (_) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Widerruf konnte nicht bestätigt werden. Bitte erneut prüfen.',
+            ),
+          ),
+        );
+    } finally {
+      if (mounted)
+        setState(() {
+          busy = false;
+          data = widget.load();
+        });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !busy,
+    child: Scaffold(
+      appBar: AppBar(
+        title: const Text('Eigene Freigaben'),
+        actions: [
+          IconButton(
+            tooltip: 'Aktualisieren',
+            icon: const Icon(Icons.refresh),
+            onPressed: busy ? null : () => setState(() => data = widget.load()),
+          ),
+        ],
+      ),
+      body: FutureBuilder<List<ShareRow>>(
+        future: data,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done)
+            return const Center(child: CircularProgressIndicator());
+          if (snapshot.hasError)
+            return const Center(
+              child: Text('Freigaben derzeit nicht verfügbar.'),
+            );
+          final rows = snapshot.data ?? [];
+          return ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Text(widget.title, style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 8),
+              if (busy) const LinearProgressIndicator(),
+              if (rows.isEmpty) const Text('Keine Freigaben vorhanden.'),
+              for (final row in rows)
+                Card(
+                  child: ListTile(
+                    title: Text('${row['class_name']} · ${row['year_name']}'),
+                    subtitle: Text(
+                      '${row['school_name']}\n${row['notebook_name']} · ${row['note_title']}\n${row['page_count']} Seiten · ${row['active'] == true ? 'Aktiv' : 'Nicht verfügbar'}',
+                    ),
+                    isThreeLine: true,
+                    trailing: IconButton(
+                      tooltip: 'Widerrufen',
+                      icon: const Icon(Icons.link_off),
+                      onPressed: busy ? null : () => revoke(row),
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    ),
+  );
 }

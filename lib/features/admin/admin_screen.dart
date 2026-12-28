@@ -1,9 +1,13 @@
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
+import '../../core/operator_ui.dart';
 import '../account/diagnostics_screen.dart';
 import '../notebooks/metadata_sync.dart';
 import '../notebooks/sharing_screen.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'dart:convert';
 import '../notebooks/daily_screen.dart';
+import '../notebooks/notebook_context.dart';
+import '../notebooks/notebook_types.dart';
 import '../curriculum/curriculum.dart';
 import 'dart:async';
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -13,6 +17,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../storage/storage_screen.dart';
 import 'organization_screen.dart';
 import 'membership_screen.dart';
+import 'moderation_screen.dart';
+import '../safety/community_safety.dart';
 import '../notebooks/notebook_access.dart';
 import '../notebooks/screens.dart';
 import '../../core/store.dart';
@@ -60,11 +66,15 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
       }
       if (!mounted || !allowed || widget.client.auth.currentUser?.id != owner) return;
       await store.open();
+      final catalog = await loadNotebookTypes(widget.client, owner);
+      final index = await SubjectDayIndex.load(store, catalog);
       var count = 0;
-      for (final row in rows) {
-        final book = await store.nextLiveId(store.managedId('${row['subject_id']}', '${row['year_id']}'));
+      for (final raw in rows) {
+        if (!mounted || !allowed || widget.client.auth.currentUser?.id != owner) return;
+        final row = raw as Map;
         final date = '${row['date']}';
-        if (await store.dailyPageCount(book,date) == 0 && !await store.noNotes(book,date)) count++;
+        final books = await index.booksFor(row, date);
+        if (subjectPageCount(books) == 0 && !index.noNotes(books.first.bookId, date)) count++;
       }
       if (mounted && allowed && widget.client.auth.currentUser?.id == owner && missingCount != count) setState(() => missingCount = count);
     } catch (_) { if (mounted && missingCount != null) setState(() => missingCount = null); }
@@ -103,6 +113,14 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
   GlobalKey<NavigatorState> contentKey = GlobalKey<NavigatorState>();
   Future<void>? pendingCheck;
   bool navigating = false;
+  bool get operatorUiAllowed => canOpenOperatorUi(
+    android: !kIsWeb && defaultTargetPlatform == TargetPlatform.android,
+    localAdminBuild: const bool.fromEnvironment('SB_LOCAL_ADMIN'),
+    playStoreBuild: const bool.fromEnvironment('SB_PLAY_STORE'),
+    administrator: data?['admin'] == true,
+    blocked: data?['blocked'] == true,
+    offline: offline,
+  );
   Future<bool> verifyNavigation() async {
     await refresh();
     return mounted && allowed && data?['blocked'] != true;
@@ -114,7 +132,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
       await refresh(reloadClasses: value == 'classes');
       if (!mounted || data?['blocked'] == true) return;
       if ((value == 'notebooks' || value == 'daily' || value == 'missing') && !allowed) value = 'classes';
-      if (value == 'admin' && (offline || data?['admin'] != true)) return;
+      if (value == 'admin' && !operatorUiAllowed) return;
       if (value == 'classes' && offline) return;
       if ((value == 'week' || value == 'sharing') && (offline || !allowed)) return;
       changeSelection(value);
@@ -181,7 +199,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     if (!loaded) return const Center(child: CircularProgressIndicator());
     final blocked = data?['blocked'] == true;
-    final admin = !blocked && !offline && data?['admin'] == true;
+    final admin = operatorUiAllowed;
     final destination = blocked ? 'blocked' : ((selected == 'notebooks' || selected == 'daily' || selected == 'missing') && !allowed || (selected == 'week' || selected == 'sharing') && (!allowed || offline)) ? 'classes' : selected == 'admin' && !admin ? 'classes' : selected;
     final entries = <(String, IconData, String)>[
       if (!blocked && allowed) ('daily', Icons.today, 'Tagesübersicht'),
@@ -200,7 +218,7 @@ class _AccessPanelState extends State<AccessPanel> with WidgetsBindingObserver {
       if (destination == 'sharing' && allowed && !offline) return SharedNotesScreen(client: widget.client, owner: syncController.owner, verify: verifyNavigation, onChanged: () => unawaited(updateMissingCount()));
       if (destination == 'week' && allowed && !offline) return MyWeekScreen(client: widget.client);
       if (destination == 'admin' && admin) return AdminScreen(client: widget.client);
-      if (destination == 'account') return Scaffold(appBar: AppBar(title: const Text('Einstellungen')), body: ListView(padding: const EdgeInsets.all(24), children: [_ProfileEditor(client: widget.client, onSaved: () => setState(() {})), if (allowed) MetadataSync(controller: syncController, online: !offline), OutlinedButton(onPressed: () => contentKey.currentState?.push(MaterialPageRoute<void>(builder: (_) => DiagnosticsScreen(owner: syncController.owner))), child: const Text('Diagnose und Fehlerprotokoll')), if (admin) OutlinedButton(onPressed: () => contentKey.currentState?.push(MaterialPageRoute<void>(builder: (_) => StorageScreen(client: widget.client))), child: const Text('Cloud-Bildspeicher testen'))]));
+      if (destination == 'account') return Scaffold(appBar: AppBar(title: const Text('Einstellungen')), body: ListView(padding: const EdgeInsets.all(24), children: [_ProfileEditor(client: widget.client, onSaved: () => setState(() {})), if (allowed) MetadataSync(controller: syncController, online: !offline), if (!offline) OutlinedButton.icon(onPressed: () async { await contentKey.currentState?.push(MaterialPageRoute<void>(builder: (_) => CommunitySafetyScreen(safety: CommunitySafety(widget.client, syncController.owner)))); if (mounted) unawaited(updateMissingCount()); }, icon: const Icon(Icons.shield_outlined), label: const Text('Sicherheit & Nutzungsregeln')), OutlinedButton(onPressed: () => contentKey.currentState?.push(MaterialPageRoute<void>(builder: (_) => DiagnosticsScreen(owner: syncController.owner))), child: const Text('Diagnose und Fehlerprotokoll')), if (admin) OutlinedButton(onPressed: () => contentKey.currentState?.push(MaterialPageRoute<void>(builder: (_) => StorageScreen(client: widget.client))), child: const Text('Cloud-Bildspeicher testen'))]));
       return Scaffold(appBar: AppBar(title: const Text('Meine Klassen')), body: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 650), child: ListView(padding: const EdgeInsets.all(24), children: [if (!offline) MyClasses(client: widget.client, key: ValueKey(revision), onJoined: () => refresh(reloadClasses: true)), if (!allowed) Text(offline ? 'Offline – bitte online prüfen.' : 'Für Schulhefte benötigst du eine aktive Klassenzugehörigkeit.'), if (!allowed || offline) TextButton(onPressed: () => refresh(reloadClasses: true), child: const Text('Berechtigung aktualisieren'))]))));
     }
     return LayoutBuilder(builder: (context, constraints) {
@@ -259,6 +277,7 @@ class _AdminScreenState extends State<AdminScreen> {
     list.sort((a,b) => '${a['display_name'] ?? a['email']}'.toLowerCase().compareTo('${b['display_name'] ?? b['email']}'.toLowerCase()));
     return ListView(padding: const EdgeInsets.all(16), children: [
       Card(child: ListTile(leading: const Icon(Icons.school), title: const Text('Schulen & Klassen'), trailing: const Icon(Icons.chevron_right), onTap: () => Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) => OrganizationScreen(client: widget.client))))),
+      Card(child: ListTile(leading: const Icon(Icons.flag_outlined), title: const Text('Meldungen & Moderation'), trailing: const Icon(Icons.chevron_right), onTap: busy ? null : () => Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) => ModerationScreen(client: widget.client, owner: widget.client.auth.currentUser!.id))))),
       const SizedBox(height: 16), Text('Benutzerverwaltung', style: Theme.of(context).textTheme.headlineSmall),
       Wrap(spacing: 8, runSpacing: 8, children: [for (final item in [('Gesamt', all.length), ('Aktiv', all.where((u)=>u['blocked']!=true).length), ('Admins', all.where((u)=>u['admin']==true).length), ('Gesperrt', all.where((u)=>u['blocked']==true).length)]) Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(children: [Text('${item.$2}', style: Theme.of(context).textTheme.headlineSmall), Text(item.$1)])))]),
       const SizedBox(height: 12), TextField(onChanged: (v)=>setState(()=>query=v), decoration: const InputDecoration(prefixIcon: Icon(Icons.search), labelText: 'Benutzer suchen')),
@@ -311,12 +330,17 @@ class _LocalNotebooksState extends State<_LocalNotebooks> {
     try {
       final result = await widget.client.rpc('sb_my_daily_notes', params: {'target_day': isoDay(DateTime.now())}).timeout(const Duration(seconds: 8));
       if (!mounted || widget.client.auth.currentUser?.id != owner) return;
+      if (owner == null) return;
+      final catalog = await loadNotebookTypes(widget.client, owner);
       final existing = (await store.notebooks()).map((n) => n.id).toSet();
       for (final row in (result as List).cast<Map>()) {
         if (!mounted || widget.client.auth.currentUser?.id != owner) return;
         final subject = '${row['subject_id']}', year = '${row['year_id']}';
-        if (existing.contains(await store.nextLiveId(store.managedId(subject, year)))) {
-          await store.ensureManagedNotebook(subject, year, '${row['name']} · ${row['year_name']}', subjectColor(row).value, '${row['symbol'] ?? 'book'}');
+        for (final type in catalog.typesFor(row)) {
+          final id = await store.nextLiveId(store.managedId(subject, year, typeId: type.id));
+          if (existing.contains(id) || (type.id != null && !type.archived)) {
+            await ensureSubjectBook(store, row, type);
+          }
         }
       }
     } catch (_) { /* Keep locally available notebooks when offline. */ }

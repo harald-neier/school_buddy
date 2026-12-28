@@ -443,8 +443,8 @@ class _EntryDialogState extends State<EntryDialog> {
 
 class PageScreen extends StatefulWidget {
   final Future<bool> Function()? verify;
-  const PageScreen({super.key, this.verify, this.client, required this.store, required this.entry, this.preferredShareClass, this.preferredShareYear, this.dailyShareSubject});
-  final String? preferredShareClass, preferredShareYear, dailyShareSubject;
+  const PageScreen({super.key, this.verify, this.client, required this.store, required this.entry, this.preferredShareClass, this.preferredShareYear, this.dailyShareSubject, this.notebookLabel});
+  final String? preferredShareClass, preferredShareYear, dailyShareSubject, notebookLabel;
   final SupabaseClient? client;
   final SchoolStore store;
   final NoteEntry entry;
@@ -454,8 +454,57 @@ class PageScreen extends StatefulWidget {
 
 class _PageScreenState extends State<PageScreen> {
   StreamSubscription<String>? cloudSubscription;
-  @override void initState() { super.initState(); cloudSubscription = widget.store.cloudUpdates.listen((_) { if (mounted) setState(() => data = widget.store.pages(widget.entry.id)); }); }
-  @override void dispose() { cloudSubscription?.cancel(); super.dispose(); }
+  Timer? ownShareTimer;
+  bool hasOwnShares = false;
+  int ownShareRevision = 0;
+  @override void initState() {
+    super.initState();
+    cloudSubscription = widget.store.cloudUpdates.listen((_) {
+      if (mounted) {
+        setState(() => data = widget.store.pages(widget.entry.id));
+        unawaited(refreshOwnShareStatus());
+      }
+    });
+    if (widget.client != null && widget.store.owner != null) {
+      unawaited(refreshOwnShareStatus());
+      ownShareTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+        if (mounted && !busy && ModalRoute.of(context)?.isCurrent == true) {
+          unawaited(refreshOwnShareStatus());
+        }
+      });
+    }
+  }
+  @override void dispose() { ownShareRevision++; ownShareTimer?.cancel(); cloudSubscription?.cancel(); super.dispose(); }
+
+  Future<List<ShareRow>> loadOwnShares() async {
+    if (widget.client == null || widget.store.owner == null) return [];
+    final alias = await widget.store.cloudEntryId(widget.entry.id);
+    if (alias == null) return [];
+    return NoteSharing(widget.client!, widget.store.owner!).ownShares(entry: alias);
+  }
+
+  Future<void> refreshOwnShareStatus() async {
+    final token = ++ownShareRevision;
+    var active = false;
+    try {
+      active = (await loadOwnShares()).isNotEmpty;
+    } catch (_) { /* Online-only status. Do not retain an unverified flag. */ }
+    if (mounted && token == ownShareRevision && hasOwnShares != active) {
+      setState(() => hasOwnShares = active);
+    }
+  }
+
+  Future<void> manageOwnShares() async {
+    if (busy || widget.client == null || widget.store.owner == null) return;
+    setState(() => busy = true);
+    try {
+      final sharing = NoteSharing(widget.client!, widget.store.owner!);
+      await showOwnShareManager(context, sharing, title: widget.notebookLabel ?? widget.entry.title,
+        load: loadOwnShares);
+    } finally {
+      if (mounted) { setState(() => busy = false); unawaited(refreshOwnShareStatus()); }
+    }
+  }
 
   late Future<List<NotePage>> data = widget.store.pages(widget.entry.id);
   bool busy = false;
@@ -469,7 +518,7 @@ class _PageScreenState extends State<PageScreen> {
       await Navigator.push<void>(context, MaterialPageRoute<void>(builder: (_) =>
           ShareNoteScreen(client: widget.client!, store: widget.store, entry: widget.entry, preferredClass: widget.preferredShareClass, preferredYear: widget.preferredShareYear, dailySubject: widget.dailyShareSubject)));
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) { setState(() => busy = false); unawaited(refreshOwnShareStatus()); }
     }
   }
 
@@ -596,9 +645,13 @@ class _PageScreenState extends State<PageScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text('${widget.entry.title} · ${pageDateLabel(widget.entry.date)}'), actions: [
-      if (widget.client != null && widget.store.owner != null)
+    appBar: AppBar(title: Text('${widget.notebookLabel ?? widget.entry.title} · ${pageDateLabel(widget.entry.date)}'), actions: [
+      if (widget.client != null && widget.store.owner != null) ...[
+        if (hasOwnShares)
+          IconButton(tooltip: 'Freigaben widerrufen', icon: const Icon(Icons.link_off),
+            color: Theme.of(context).colorScheme.primary, onPressed: busy ? null : manageOwnShares),
         IconButton(tooltip: 'Mitschrift freigeben', icon: const Icon(Icons.share), onPressed: busy ? null : share),
+      ],
     ]),
     bottomNavigationBar: SafeArea(
       child: Padding(

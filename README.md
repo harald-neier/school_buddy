@@ -429,3 +429,229 @@ Freigabe-Icon neben Haken prüfen. Anderes Fach/Datum darf kein Icon erhalten.
 Bei Widerruf (auch vom zweiten Gerät) muss es verschwinden; bei mehreren
 eigenen Freigaben erst wenn die letzte aktive Freigabe weg ist. Eingehende
 Klassenmitschriften bleiben wie gewohnt aufklappbar.
+
+### 0.9.2 – Build 62: mehrere Schulhefte pro Fach
+
+Vor dem Update einmalig in Supabase ausführen:
+`supabase/migrations/202612260005_notebook_types.sql`.
+Die Schema-Prüfung in `supabase/tests/202612260005_notebook_types_schema.sql`
+ist optional und ändert keine Benutzerdaten.
+
+- In der Klassenverwaltung unter **Fächer & Wochenplan** über das Buch-Icon
+  neben einem Fach (oder „Hefttypen verwalten“ im Fachdialog) zusätzliche
+  Hefttypen konfigurieren, z. B. Vocabulary, Grammar und Exercises.
+  Die Konfiguration gilt pro Fach und Schuljahr für alle Klassen desselben
+  Schuljahres. Name, Farbe und Symbol sind konfigurierbar.
+- Das bisherige Heft bleibt unter „Allgemein“ verfügbar; die lokale und
+  serverseitige Identität wird nicht geändert. Zusätzliche Hefte bekommen
+  deterministische IDs aus Schuljahr, Fach und stabiler Hefttyp-ID. Kein
+  Verschieben bestehender Seiten, keine neue lokale SQLite-Schemaversion.
+- Hefttypen können umbenannt oder archiviert werden. Archivierte Hefttypen
+  werden für leere Tage nicht mehr zur Aufnahme angeboten; historische
+  Mitschriften und Freigaben bleiben erhalten. Bestehende Hefte bleiben
+  bearbeitbar. Pro Fach und Schuljahr bis zu 20 zusätzliche Typen.
+- Im Tagesplan bleibt ein Fach eine Zeile. Bei mehreren Heften lässt sich
+  die eigene Heftliste aufklappen, oder beim Antippen des Faches ein Heft
+  wählen. Der Fortschritt und die fehlenden Mitschriften zählen Fächer,
+  nicht Hefttypen; die Seitenzahl ist die Summe aller zugehörigen Hefte.
+  Ohne zusätzliche Hefttypen bleibt der direkte Zugriff wie bisher.
+- Beim Teilen eines definierten Hefttyps wird sein Kontext über die
+  unveränderliche Heft-ID erkannt. Die aufklappbare Klassenmitschriftenliste
+  zeigt den Hefttyp. Bei der Übernahme aus der Tagesübersicht ist der
+  übereinstimmende aktive Typ vorausgewählt und kann geändert werden.
+  Ist kein passender aktiver Typ vorhanden, muss ein Ziel gewählt werden.
+  Anfragen bleiben fach-/datumsbezogen; beim Antworten wird bei mehreren
+  vorhandenen Mitschriften das passende Heft gewählt. Die bisherigen
+  Freigabe- und Kopierschutzregeln bleiben unverändert.
+- Datum, Wochentag, KW, Pfeile und Heute bleiben beim Scrollen sichtbar.
+  Beim Tagwechsel beginnt die Liste oben.
+- Freigabesymbol in der Tagesübersicht öffnet die Verwaltung der eigenen
+  Freigaben für genau dieses Fach und Datum, bei Bedarf auch pro Heft.
+  In der geöffneten Mitschrift erscheint zusätzlich das Widerrufen-Symbol.
+  Einzelne Klassenfreigaben können nach Bestätigung widerrufen werden.
+  Eigene Seiten und bereits erlaubte persönliche Kopien bleiben erhalten.
+
+**Praxistest (Android und Web):**
+1. Bestehendes Heft mit mehreren Mitschriften öffnen. Seiten, Tagesstatus
+   und bestehende Freigaben müssen noch vorhanden sein.
+2. In einem Englisch-Fach drei zusätzliche Hefttypen anlegen. Ein zweites
+   Klassenmitglied mit aktualisierter App muss dieselben Typen sehen.
+3. Im Tagesplan Grammar auswählen, eine Seite hinzufügen, zur Tagesliste
+   zurückkehren: Englisch genau einmal erledigt. Vocabulary hinzufügen:
+   Seitenzahl steigt, Fach bleibt einmal erledigt. Auch die Badge-Anzahl
+   für fehlende Mitschriften muss korrekt sein.
+4. Eine Mitschrift in Grammar teilen; beim Empfänger muss in der
+   Klassenmitschriftenliste Grammar erscheinen. Übernehmen öffnet Grammar
+   als vorausgewähltes Ziel; auch ein bewusst anderes aktives Ziel testen.
+   Eine Anfrage zu einem Tag mit mehreren eigenen Heften beantworten.
+5. Scrollen bis in den unteren Teil des Tagesplans. Pfeile und Heute
+   müssen weiterhin erreichbar sein. Tagwechsel muss oben beginnen.
+6. Freigabe über das Symbol in der Tagesübersicht widerrufen. Nochmals
+   teilen, Mitschrift öffnen und direkt dort widerrufen. Wenn mehrere
+   Klassenfreigaben existieren, nur eine widerrufen und andere prüfen.
+7. Einen Typ umbenennen, danach archivieren: bestehende Seiten bleiben
+   sichtbar, an einem leeren Tag wird er nicht mehr angeboten.
+8. Nach mindestens einem erfolgreichen Online-Abruf Flugmodus testen:
+   gespeicherte Tage, Hefttypen und lokale Seiten bleiben verfügbar.
+   Nach Wiederverbindung Synchronisierung und Freigaben prüfen.
+9. Eine Mitschrift bei einem Fach ohne zusätzliche Hefttypen und eine
+   optionale/zusätzliche Mitschrift testen.
+
+Auf allen beteiligten Geräten und im Web Build 62 verwenden, bevor zusätzliche
+Hefttypen produktiv eingesetzt werden: frühere Builds kennen nur das
+allgemeine Heft und zählen die zusätzlichen Hefte noch nicht zum Tagesstatus.
+
+
+### 0.9.3 – Build 63: Google Play – technischer Einstieg
+
+Keine neue SQL-Migration. Keine fachlichen Änderungen. Android-Ziel-API
+mindestens 36; falls das SDK fehlt, in Android Studio API 36 installieren.
+
+**Einmalig** einen eigenen PKCS12-Upload-Schlüssel lokal erzeugen:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\init_play_signing.ps1
+```
+
+Der Schlüssel liegt standardmäßig außerhalb des Projekts unter
+`%USERPROFILE%\.school-buddy\school-buddy-upload.jks`.
+Das Kennwort und den Schlüssel getrennt sichern. Nicht in Git einchecken.
+Bei Folgeversionen den gleichen Upload-Schlüssel verwenden.
+
+**Play-Bundle bauen und prüfen:**
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build_play.ps1
+```
+
+Das Skript führt pub get, Analyze und Tests aus, fragt das Kennwort verdeckt
+ab, baut das AAB und prüft die JAR-Signatur sowie den SHA-256-Fingerabdruck
+des Signierzertifikats gegen den Upload-Schlüssel. Ausgabe im Projektroot:
+`school_buddy-0.9.3+63.aab`. Die Signierdaten werden nicht als Datei im
+Projekt abgelegt. Play Console muss insbesondere die Kompatibilität der
+nativen Bibliotheken mit 16-KB-Speicherseiten noch bestätigen.
+
+**Wichtig: Installationswechsel.** Google Play verwendet einen eigenen
+App-Signaturschlüssel; der bisherige lokal signierte APK-Build kann daher
+nicht als direktes Update durch die Play-Version ersetzt werden.
+Nicht deinstallieren, solange lokal gespeicherte Inhalte nicht nachweislich
+gesichert und wiederherstellbar sind. Für erste interne Play-Tests ein
+separates Testgerät ohne bestehende School-Buddy-Installation und
+unwichtige Testdaten nutzen. Sicherer Wechsel bestehender Installationen
+ist ein eigener nächster Arbeitsschritt.
+
+`build_apps.ps1` bleibt für den bisherigen lokalen Android-Testablauf
+erhalten. `build_web.ps1` und der bestehende Cloudflare-Workflow sind
+unverändert. Kein Web-Deployment für die reine Signierungsänderung nötig.
+
+### 0.9.3 – Build 64: getrennte Store- und lokale Admin-Oberfläche
+
+Der Android-Play-Store-Build enthält keine aufrufbare globale Administration
+und keinen Admin-Test des Cloud-Bildspeichers. Die normale Benutzeroberfläche
+(Tagesübersicht, Schulhefte, Klassenbeitritt, Wochenplan, Freigaben, Anfragen,
+Synchronisierung, eigene Kontoeinstellungen) bleibt verfügbar. Web und
+Desktop behalten die Admin-Oberfläche; lokale Android-Builds über
+`build_apps.ps1` ebenfalls (explizites `SB_LOCAL_ADMIN=true`).
+
+`build_play.ps1` setzt `SB_PLAY_STORE=true`. Der Student-Preview-Build kann
+mit dem bisherigen lokalen APK-Schlüssel auf einem vorhandenen Testgerät
+installiert werden: `build_apps.ps1 -StudentPreview` erzeugt eine gesondert
+benannte APK. Ohne lokale Admin-Option zeigt ein Android-Build keine
+Admin-Oberfläche. Eine Store-Option hat Vorrang vor der lokalen Admin-Option.
+Dies ist eine Trennung der Client-Oberflächen, keine neue Sicherheitsgrenze:
+die unveränderten Supabase-RPCs erzwingen weiterhin die serverseitigen
+Berechtigungen. Keine SQL-Migration und keine Änderungen an Nutzerdaten.
+
+Build 64 enthält außerdem die korrigierte AAB-Prüfung aus dem Build-63-Hotfix.
+Weiterhin keine bestehende lokal signierte App deinstallieren, solange
+lokale Scan-Originale nicht sicher übertragen werden können.
+
+**Praxistest:** Auf der Play-Version melden sich Alex und Sam an. Beide
+können auf die vorbereitete Testklasse und ihre eigenen bzw. freigegebenen
+Mitschriften zugreifen, ohne Betreiberfunktionen. Zusätzlich mit einem
+Admin-Konto auf einer sicheren Testinstallation prüfen, dass dort weder
+Administration noch der Admin-Speichertest angezeigt werden. Im normalen
+lokalen APK und im Web bleiben sie für berechtigte Admins verfügbar.
+
+### 0.9.4 – Build 65: Sicherheit und Moderation im Klassenaustausch
+
+**Vor der neuen App-Version:** In Supabase im SQL-Editor die neue Migration
+`supabase/migrations/202612280001_community_safety.sql` vollständig ausführen.
+Sie setzt Build 62/64 mit allen bestehenden Migrationen voraus. Keine alten
+Migrationen erneut ausführen. Die Migration ist transaktional und verändert
+keine privaten Hefte oder gespeicherten Kopien. Bestehende Freigaben bleiben
+zunächst gültig; neue/aktualisierte Freigaben und neue Anfragen verlangen
+die explizite Zustimmung zu den Nutzungsregeln (Version 1). Auch ältere
+Clients können diese serverseitige Prüfung nicht umgehen; daher danach
+Android und Web aktualisieren.
+
+**Für Schüler:** Das Drei-Punkte-Menü bei einer empfangenen Mitschrift
+(Tagesübersicht, Klassenfreigaben, Viewer) bzw. Anfrage enthält „Mitschrift
+melden“ / „Anfrage melden“, „Benutzer melden“ und „Benutzer blockieren“.
+Blockierungen gelten gegenseitig für den Klassenaustausch und über alle
+Klassen hinweg. Die eigene Blockierung kann unter Klassenfreigaben →
+Schildsymbol „Sicherheit“ oder Einstellungen → Sicherheit & Nutzungsregeln
+aufgehoben werden. Dort stehen auch die eigenen Meldungen (letzte 100)
+und die Nutzungsregeln. Blockierungen werden im Server geprüft, nicht
+nur in der Oberfläche; insbesondere auch beim direkten Storage-GET.
+Bereits gespeicherte Kopien bleiben unverändert.
+
+**Für Betreiber:** Administration → Meldungen & Moderation zeigt offene
+und abgeschlossene Meldungen. „Gemeldete Version ansehen“ lässt nur die
+noch unveränderte, weiterhin explizit geteilte Version einer offenen
+Meldung zu; nicht ausgewählte oder private Bilder werden nicht zugänglich.
+Nach Widerruf, Ersetzen oder Verlassen der Klasse kann die Vorschau
+nicht mehr geladen werden. Die Meldung mit Kontext bleibt erhalten,
+aber es wird bewusst keine zusätzliche Bildkopie als Beweissicherung
+gespeichert. „Inhalt entfernen“ widerruft die Freigabe/Anfrage und
+verhindert erneute Freigabe im selben Notiz-/Klassen-/Jahr-Kontext bzw.
+derselben Anfrage; andere Kontexte und private Originale bleiben unberührt.
+„Konto sperren“ verwendet die bestehende, separate Admin-Kontosperre;
+die Meldung muss danach weiterhin bearbeitet werden. Die Admin-Oberfläche
+bleibt (wie in Build 64) in Play-Builds ausgeblendet und ist über Web bzw.
+lokalen Admin-Build erreichbar. Es gibt keine automatische Inhaltsanalyse
+und keine E-Mail-/Push-Benachrichtigungen bei neuen Meldungen.
+
+**Prüfung vor Veröffentlichung:**
+
+1. Nach der Migration `supabase/tests/202612280001_community_safety_check.sql`
+   im SQL-Editor ausführen. Erwartet: PASS-Meldungen und Rollback aller
+   Testdaten; keine echten Storage-Dateien werden angelegt.
+2. Bestehenden Anfragen-Regressionscheck `supabase/tests/note_requests_check.sql`
+   ausführen; dieser akzeptiert die Regeln ausschließlich für seinen Testbenutzer.
+3. Lokal `powershell -ExecutionPolicy Bypass -File .\build_apps.ps1`
+   ausführen (enthält flutter analyze und flutter test). Mit zwei Testkonten
+   in derselben Testklasse und einer neuen Dummy-Mitschrift prüfen:
+   - Regeln abbrechen: keine Freigabe; einmal akzeptieren: Freigabe klappt.
+   - Der Empfänger meldet die Mitschrift, sieht die Meldung in „Sicherheit“.
+   - Betreiber sieht die offene Meldung und genau die freigegebenen Seiten.
+   - Empfänger blockiert den Autor; dessen Freigaben/Anfragen verschwinden
+     aus Tagesplan, Klassenliste und Anfragen. Auch in Gegenrichtung.
+   - Nach Aufheben der Blockierung erscheint die weiterhin gültige Freigabe.
+   - Betreiber entfernt die Dummy-Freigabe; beide Testklassenmitglieder
+     sehen sie nicht mehr, Original bleibt beim Autor. Erneute Freigabe
+     derselben Mitschrift in derselben Klasse wird abgelehnt.
+   - Anderes Konto darf weder fremde Meldungen noch gemeldete/private
+     Bilder abrufen. Play-Build darf weiterhin keinen Admin-Menüpunkt zeigen.
+4. Optionaler echter HTTP/Storage-Test mit drei gesonderten Test-Nutzerkonten,
+   einem getrennten Admin-Konto und einer neuen, zuvor ungeteilten Dummy-Notiz
+   mit zwei synchronisierten Seiten:
+   `powershell -ExecutionPolicy Bypass -File .\test_sharing.ps1 -ProjectUrl "<Supabase URL>" -PublishableKey "<public key>" -CommunitySafety`.
+   Dieses Skript erstellt und entfernt absichtlich eine echte Dummy-Freigabe
+   und hinterlässt eine abgeschlossene Testmeldung. Keine produktiven
+   Schülerkonten/echte Mitschriften verwenden.
+5. Play-Bundle mit bestehendem Upload-Keystore bauen:
+   `powershell -ExecutionPolicy Bypass -File .\build_play.ps1`.
+   Ergebnis: `school_buddy-0.9.4+65.aab`. Web parallel mit dem bestehenden
+   `build_web.ps1`-Workflow bauen und wie bisher deployen.
+
+**Noch organisatorisch vor Produktivfreigabe:** Nutzungsregeln und
+Betreiberkontakt mit Datenschutzerklärung abgleichen; Meldungen regelmäßig
+prüfen und eine Aufbewahrungs-/Löschfrist für Meldungen festlegen.
+Meldungen speichern derzeit Anlass, Beschreibung, Kontext, Reporter und
+gemeldetes Konto in einer nur über schmale RPCs zugänglichen Tabelle.
+Beim Löschen des Reporterkontos wird die Reporter-ID anonymisiert; beim
+Löschen des gemeldeten Kontos werden dessen Meldungen gelöscht. Keine
+automatische Löschfrist ist implementiert. Die Altersfreigabe erst nach
+erfolgreicher Prüfung der Funktionen erneut deklarieren. Ob USK die
+Einstufung herabsetzt, ist nicht garantiert.

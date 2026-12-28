@@ -51,3 +51,11 @@ app.*.map.json
 /*.zip
 
 /.wrangler/
+
+# Play signing and bundles
+*.aab
+*.jks
+*.keystore
+*.p12
+*.pfx
+key.properties

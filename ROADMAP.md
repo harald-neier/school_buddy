@@ -12,5 +12,10 @@
 - 0.8.1 Seitenbearbeitung
 - 0.9.0 Freigaben
 - 0.9.1 Anfragen und Übernahme
-- 0.9.2 Praxistests
+- 0.9.2 Mehrere Hefte pro Fach, Freigaben verwalten und Praxistests
+- 0.9.3 Play-Store-Build, Upload-Signierung, getrennte Betreiberoberfläche und sicherer Installationswechsel
+- 0.9.4 Datenschutz, Kontolöschung und Release-Prüfung
+- 0.9.5 Meldungen und Moderation der Klassenfreigaben, Jugendschutz
+- 0.9.6 Store-Auftritt und geschlossener Test
 - 1.0.0 Produktivbetrieb
+- 0.9.4+65: Nutzungsregeln, Melden/Blockieren im Klassenaustausch und Moderationsverwaltung; vor Play-Produktion Live-Tests und organisatorische Moderations-/Datenschutzprüfung.

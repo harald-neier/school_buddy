@@ -43,6 +43,9 @@ begin
   end if;
   perform set_config('request.jwt.claim.sub',a::text,true);
   perform set_config('request.jwt.claims',jsonb_build_object('sub',a::text,'role','authenticated')::text,true);
+  if pg_catalog.to_regprocedure('public.sb_accept_community_terms(integer)') is not null then
+    perform public.sb_accept_community_terms(1);
+  end if;
   v:=public.sb_note_request_targets(sub,yr,d);
   if jsonb_array_length(v)<>1 or v->0->>'class_id'<>cls::text then raise exception 'Wrong target'; end if;
   rid:=public.sb_open_note_request(cls,yr,sub,d);

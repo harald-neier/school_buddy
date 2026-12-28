@@ -10,6 +10,8 @@ class DailyShare {
     required this.author,
     required this.className,
     required this.pageCount,
+    this.typeId,
+    this.typeName,
   });
 
   factory DailyShare.fromRow(Map row) {
@@ -25,6 +27,8 @@ class DailyShare {
       author: row['author_name'] as String,
       className: row['class_name'] as String,
       pageCount: count,
+      typeId: row['type_id'] as String?,
+      typeName: row['type_name'] as String?,
     );
   }
 
@@ -33,6 +37,7 @@ class DailyShare {
   final String author;
   final String className;
   final int pageCount;
+  final String? typeId, typeName;
 }
 
 /// Exact date/year/subject matching; labels are never used as identity.
@@ -50,6 +55,8 @@ class DailyShareIndex {
           s.author,
           s.className,
           s.pageCount,
+          s.typeId,
+          s.typeName,
         ],
     ]);
     for (final s in shares) {
